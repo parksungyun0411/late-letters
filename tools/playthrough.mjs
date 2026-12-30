@@ -1,0 +1,253 @@
+// 실제 브라우저로 처음부터 끝까지 플레이해 본다. playwright 는 저장소에 넣지 않고 따로 설치한 폴더를 알려 준다.
+//   mkdir /tmp/pw && cd /tmp/pw && npm init -y && npm i playwright && npx playwright install chromium
+//   PLAYWRIGHT_DIR=/tmp/pw node tools/playthrough.mjs [chromium|firefox|webkit] [--shots]
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+import { serve } from './serve.mjs';
+import { CHAPTERS, LEVELS } from '../js/levels.js';
+import { start, deliver } from '../js/engine.js';
+import { solve } from '../js/solver.js';
+import { generate, dailyLevel } from '../js/generator.js';
+
+const need = createRequire(join(process.env.PLAYWRIGHT_DIR ?? process.cwd(), 'x.js'));
+const engine = process.argv[2]?.startsWith('--') ? 'chromium' : (process.argv[2] ?? 'chromium');
+const shots = process.argv.includes('--shots');
+const docs = fileURLToPath(new URL('../docs/', import.meta.url));
+
+const { server, url } = await serve();
+const browser = await need('playwright')[engine].launch();
+const problems = [];
+const passed = [];
+const step = (name) => { passed.push(name); console.log('확인', name); };
+
+async function open(options, hash = '') {
+  const context = await browser.newContext({ reducedMotion: 'reduce', ...options });
+  const page = await context.newPage();
+  page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`${m.type()}: ${m.text()}`); });
+  page.on('pageerror', (e) => problems.push(`오류: ${e.message}`));
+  page.on('response', (r) => { if (r.status() >= 400) problems.push(`${r.status()} ${r.url()}`); });
+  page.on('request', (r) => { if (!r.url().startsWith(url) && !r.url().startsWith('data:') && !r.url().startsWith('blob:')) problems.push(`바깥 요청 ${r.url()}`); });
+  await page.goto(url + hash);
+  return { context, page };
+}
+
+const noSideScroll = async (page, name) => {
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  if (over > 0) problems.push(`${name}: 가로로 ${over}px 넘침`);
+};
+
+/** 답을 따라 한 통씩 배달한다. how 는 편지를 고르는 방식. */
+async function play(page, level, moves, how) {
+  await page.locator('.card').first().waitFor();
+  let state = start(level);
+  for (const [turn, m] of moves.entries()) {
+    const letter = state.bag.find((l) => l.id === m.letterId);
+    const cards = page.locator('.card');
+    const ids = await cards.evaluateAll((all) => all.map((c) => c.dataset.ids.split(',').map(Number)));
+    const at = ids.findIndex((list) => list.includes(letter.id));
+    assert.ok(at >= 0, `${level.id}: 카드가 없음`);
+    if (m.copy) await (how === 'keys' ? page.keyboard.press('c') : page.locator('.carbon').click());
+    if (how === 'keys') await page.keyboard.press(String(at + 1));
+    else if (how === 'arrows') {
+      // 첫 배달 뒤에는 초점이 남은 편지로 옮겨 가 있다.
+      const here = turn === 0 ? -1 : await page.evaluate(() => [...document.querySelectorAll('.card')].indexOf(document.activeElement));
+      assert.ok(turn === 0 || here >= 0, `${level.id}: 배달 뒤 초점을 잃음`);
+      const steps = (at - here + ids.length) % ids.length;
+      for (let k = 0; k < steps; k += 1) await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Enter');
+    } else if (how === 'tap') await cards.nth(at).tap();
+    else await cards.nth(at).click();
+    state = deliver(level, state, letter.id, m).state;
+  }
+}
+
+async function solved(page, name) {
+  await page.locator('.result').waitFor({ timeout: 5000 });
+  const marks = await page.locator('.result .marks-3').count();
+  assert.equal(marks, 1, `${name}: 도장 3개가 아님`);
+}
+
+// 1. 휴대폰 크기에서 손가락으로 41판을 차례로. '다음 판' 단추만 눌러 이어 간다.
+{
+  const { context, page } = await open({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: engine !== 'firefox' });
+  const touch = engine === 'firefox' ? 'click' : 'tap';
+  await noSideScroll(page, '첫 화면');
+  await page.locator('.cover .button').click();
+  for (const level of LEVELS) {
+    await page.locator('h1', { hasText: level.title.ko }).waitFor({ timeout: 5000 });
+    await noSideScroll(page, level.id);
+    await play(page, level, solve(level).moves, touch);
+    await solved(page, level.id);
+    await page.locator('.result .button.main').click();
+  }
+  await page.locator('.all-done').waitFor();
+  assert.equal(await page.locator('.stamp.done .marks-3').count(), LEVELS.length);
+  await page.reload();
+  assert.equal(await page.locator('.stamp.done').count(), LEVELS.length);
+  step(`손가락으로 ${LEVELS.length}판을 이어서 풀고 새로 열어도 기록이 남음`);
+  await context.close();
+}
+
+// 2. 자판만으로 한 장씩: 숫자 열쇠와 화살표.
+{
+  const { context, page } = await open({ viewport: { width: 1280, height: 800 } });
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  for (const [i, level] of CHAPTERS[0].levels.entries()) {
+    await page.locator('h1', { hasText: level.title.ko }).waitFor();
+    await play(page, level, solve(level).moves, i % 2 ? 'keys' : 'arrows');
+    await solved(page, level.id);
+    await page.keyboard.press(i % 2 ? 'n' : 'Enter');
+  }
+  await page.locator('h1', { hasText: CHAPTERS[1].levels[0].title.ko }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.cover').waitFor();
+  step('자판만으로 첫 장을 풀고 지도로 돌아옴');
+  await context.close();
+}
+
+// 3. 틀렸을 때: 막힘 안내, 되돌리기, 도움말, 처음부터.
+{
+  const { context, page } = await open({ viewport: { width: 390, height: 844 } }, '#order-1');
+  await page.locator('.card').nth(1).click();
+  await page.locator('.card').first().click();
+  await page.locator('.stuck').waitFor();
+  await page.locator('[data-action="hint"]').click();
+  await page.locator('[data-action="undo"].hinted').waitFor();
+  assert.match(await page.locator('.message').textContent(), /2번 되돌리면/);
+  await page.locator('[data-action="undo"]').click();
+  await page.locator('[data-action="undo"]').click();
+  await page.locator('[data-action="hint"]').click();
+  await page.locator('.card.hinted').click();
+  await page.locator('.card').click();
+  await page.locator('.result .marks-2').waitFor();
+  step('막힘 안내, 되돌리기, 도움말, 도움말을 쓰면 도장 두 개');
+  await page.locator('.result .button', { hasText: '다시 풀기' }).click();
+  assert.equal(await page.locator('.card').count(), 2);
+  await page.locator('.token').nth(0).click(); // 마을 위의 편지를 눌러도 배달된다
+  assert.equal(await page.locator('.card').count(), 1);
+  step('마을 그림의 편지를 눌러 배달');
+  await context.close();
+}
+
+// 4. 오늘의 판과 끝없는 우체국.
+{
+  const { context, page } = await open({ viewport: { width: 390, height: 844 } }, '#daily');
+  await page.locator('.board svg').waitFor({ timeout: 20000 });
+  const today = dailyLevel(new Date());
+  await play(page, today, solve(today).moves, 'click');
+  await solved(page, 'daily');
+  await page.locator('.result .button.main').click();
+  await page.locator('.extra-link', { hasText: '번 만에 풀었습니다' }).waitFor();
+  step('오늘의 판');
+  await page.locator('.extra-link', { hasText: '끝없는 우체국' }).click();
+  for (const number of [1, 2, 3, 4, 5, 6, 7, 8]) {
+    await page.locator('h1', { hasText: `${number}번째 판` }).waitFor({ timeout: 20000 });
+    const seed = await page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')).endless.seed);
+    const level = generate(seed, number);
+    await play(page, level, solve(level).moves, 'click');
+    await solved(page, `endless ${number}`);
+    if (number < 8) await page.locator('.result .button.main').click();
+  }
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')).endless.top), 8);
+  step('끝없는 우체국 8판');
+  await context.close();
+}
+
+// 5. 언어, 소리, 결과 복사, 좁은 화면.
+{
+  const { context, page } = await open({ viewport: { width: 320, height: 568 }, ...(engine === 'chromium' ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}) });
+  await page.locator('.settings button').nth(1).click();
+  assert.equal(await page.locator('h1').textContent(), 'Late Letters');
+  assert.equal(await page.evaluate(() => document.documentElement.lang), 'en');
+  await page.locator('.settings button').nth(0).click();
+  assert.equal(await page.locator('.settings button').nth(0).getAttribute('aria-pressed'), 'false');
+  await page.reload();
+  assert.equal(await page.locator('h1').textContent(), 'Late Letters');
+  assert.equal(await page.locator('.settings button').nth(0).getAttribute('aria-pressed'), 'false');
+  await noSideScroll(page, '320 첫 화면');
+  await page.locator('.cover .button').click();
+  await play(page, LEVELS[0], solve(LEVELS[0]).moves, 'keys');
+  await page.locator('.result .button', { hasText: 'Copy result' }).click();
+  await page.locator('.shared').waitFor();
+  if (engine === 'chromium') {
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(text, /^Late Letters, Late letters 1\n2 deliveries \(best 2\)\n●▲\nhttp/);
+  }
+  step('영어 전환, 소리 끄기, 저장, 결과 복사');
+
+  const all = Object.fromEntries(LEVELS.map((l) => [l.id, { used: 99, seals: 1 }]));
+  for (const lang of ['ko', 'en']) {
+    await page.evaluate(([levels, settings]) => localStorage.setItem('late-letters', JSON.stringify({ version: 1, levels, settings })), [all, { lang, sound: false }]);
+    for (const level of LEVELS) {
+      await page.goto('about:blank');
+      await page.goto(`${url}#${level.id}`);
+      await page.locator('.board svg').waitFor();
+      await noSideScroll(page, `320 ${lang} ${level.id}`);
+      const small = await page.locator('button:visible, a:visible').evaluateAll((list) => list.filter((b) => { const r = b.getBoundingClientRect(); return r.width < 43.5 || r.height < 43.5; }).map((b) => b.textContent));
+      if (small.length > 0) problems.push(`320 ${lang} ${level.id}: 작은 단추 ${small}`);
+      const cut = await page.locator('.card').evaluateAll((list) => list.filter((c) => c.scrollWidth > c.clientWidth + 1).length);
+      if (cut > 0) problems.push(`320 ${lang} ${level.id}: 글이 넘친 카드 ${cut}개`);
+    }
+  }
+  step('320px 에서 두 언어로 모든 판의 배치');
+  await context.close();
+}
+
+// 6. 움직임이 켜져 있을 때 빠르게 눌러도 상태가 어긋나지 않는지.
+{
+  const { context, page } = await open({ viewport: { width: 390, height: 844 }, reducedMotion: 'no-preference' });
+  const all = Object.fromEntries(LEVELS.map((l) => [l.id, { used: 99, seals: 1 }]));
+  await page.evaluate((levels) => localStorage.setItem('late-letters', JSON.stringify({ version: 1, levels })), all);
+  for (const id of ['tide-5', 'copy-5', 'far-6']) {
+    const level = LEVELS.find((l) => l.id === id);
+    await page.goto('about:blank');
+    await page.goto(`${url}#${id}`);
+    await page.locator('.board svg').waitFor();
+    await play(page, level, solve(level).moves, 'keys');
+    await solved(page, id);
+    await page.waitForTimeout(1200);
+    const [tokens, bag] = await page.evaluate(() => [document.querySelectorAll('.token').length, document.querySelectorAll('.stuck').length]);
+    let s = start(level);
+    for (const m of solve(level).moves) s = deliver(level, s, m.letterId, m).state;
+    assert.deepEqual([tokens, bag], [s.bag.length, 0], id);
+  }
+  step('움직임이 켜진 채로 빠르게 배달');
+  await context.close();
+}
+
+if (shots) {
+  const all = Object.fromEntries(LEVELS.slice(0, 33).map((l, i) => [l.id, { used: 9, seals: 1 + ((i * 7) % 3) }]));
+  const cases = [
+    { name: 'home', hash: '', size: [390, 844] },
+    { name: 'play-rumour', hash: '#rumor-3', size: [390, 844], keys: 3 },
+    { name: 'play-tide', hash: '#tide-3', size: [390, 844], scheme: 'dark', keys: 1 },
+    { name: 'play-desktop', hash: '#far-1', size: [1280, 800], keys: 3 },
+    { name: 'result', hash: '#careful-4', size: [390, 844], keys: 99 },
+  ];
+  for (const c of cases) {
+    const { context, page } = await open({ viewport: { width: c.size[0], height: c.size[1] }, colorScheme: c.scheme ?? 'light', deviceScaleFactor: 2 });
+    await page.evaluate((levels) => localStorage.setItem('late-letters', JSON.stringify({ version: 1, levels })), { ...all, ...Object.fromEntries(CHAPTERS[6].levels.map((l) => [l.id, { used: 9, seals: 2 }])) });
+    await page.goto('about:blank');
+    await page.goto(url + c.hash);
+    if (c.keys) {
+      const level = LEVELS.find((l) => `#${l.id}` === c.hash);
+      await play(page, level, solve(level).moves.slice(0, c.keys), 'keys');
+    }
+    await page.waitForTimeout(200);
+    await page.screenshot({ path: join(docs, `${c.name}.png`) });
+    await context.close();
+  }
+  step('화면 사진');
+}
+
+await browser.close();
+server.close();
+if (problems.length > 0) {
+  console.error(`문제 ${problems.length}개\n${[...new Set(problems)].join('\n')}`);
+  process.exitCode = 1;
+} else {
+  console.log(`${engine}: 콘솔 오류 0, 바깥 요청 0, 확인 ${passed.length}가지`);
+}
