@@ -5,6 +5,7 @@ import { TEXT, houseName, shapeMark, shapeName } from './text.js';
 const NS = 'http://www.w3.org/2000/svg';
 const LANE = 12; // 왕복 길에서 두 줄 사이 간격의 절반
 const FLAG_AT = [40, -36]; // 집 가운데에서 깃발까지
+const SMALLEST = 0.7; // 편지가 몰릴 때 봉투를 줄이는 한계
 
 export const still = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -91,8 +92,9 @@ export class Board {
     this.roads = el('g');
     this.pins = el('g');
     this.houses = el('g');
+    this.touches = el('g'); // 손가락이 닿는 넓은 자리. 모든 봉투보다 아래에 있어야 옆 봉투를 가로채지 않는다.
     this.letters = el('g');
-    this.svg.append(this.water, this.roads, this.pins, this.houses, this.letters);
+    this.svg.append(this.water, this.roads, this.pins, this.houses, this.touches, this.letters);
     this.host.replaceChildren(this.svg);
 
     this.lines = level.roads.map((r) => this.#line(r));
@@ -139,8 +141,12 @@ export class Board {
     const at = (d) => [a.x + ox + ux * d, a.y + oy + uy * d];
     const begin = clearance(ux, uy, ox, oy, 2, 2);
     const end = far - clearance(-ux, -uy, ox, oy, 3, 3);
-    const desk = clearance(ux, uy, ox, oy, 14, 9); // 첫 편지가 놓이는 곳
-    return { ux, uy, at, begin, end, desk, last: Math.max(desk, far - clearance(-ux, -uy, ox, oy, 11, 8)) };
+    // 크기가 scale 인 편지를 놓을 수 있는 구간. 첫 편지는 쓴 집 바로 앞에 놓인다.
+    const room = (scale) => {
+      const desk = clearance(ux, uy, ox, oy, 14 * scale, 9 * scale);
+      return [desk, Math.max(desk, far - clearance(-ux, -uy, ox, oy, 11 * scale, 8 * scale))];
+    };
+    return { ux, uy, at, begin, end, room };
   }
 
   /** 물길은 되도록 길 가운데에 놓되, 다른 길을 덮지 않는 자리를 고른다. */
@@ -156,13 +162,23 @@ export class Board {
     return spots.reduce((best, spot) => (room(spot) > room(best) + 8 ? spot : best));
   }
 
-  /** 편지는 쓴 집 앞에서부터 길을 따라 늘어선다. 자리가 모자라면 겹쳐 놓는다. */
+  /** 편지는 쓴 집 앞에서부터 길을 따라 늘어선다. 자리가 모자라면 봉투를 줄여 놓는다. */
   #spot(letter, bag) {
-    const line = this.lines[this.level.roads.findIndex((r) => r.from === letter.from && r.to === letter.to)];
+    const { ux, uy, at, room } = this.lines[this.level.roads.findIndex((r) => r.from === letter.from && r.to === letter.to)];
     const same = bag.filter((l) => l.from === letter.from && l.to === letter.to);
-    const size = 34 * Math.abs(line.ux) + 24 * Math.abs(line.uy);
-    const gap = same.length > 1 ? Math.min(size, (line.last - line.desk) / (same.length - 1)) : 0;
-    return line.at(line.desk + same.indexOf(letter) * gap);
+    // 맞은편에서 오는 편지와도 부딪히지 않게 함께 센다. 가로로 놓인 길은 두 줄이 위아래로 떨어져 있어 괜찮다.
+    const facing = Math.abs(ux) > 0.99 ? 0 : bag.filter((l) => l.from === letter.to && l.to === letter.from).length;
+    const gaps = same.length + facing - 1;
+    const touching = Math.min(34 / Math.abs(ux), 24 / Math.abs(uy)); // 두 봉투가 막 맞닿는 간격
+    let scale = 1;
+    let [desk, last] = room(scale);
+    while (gaps > 0 && scale > SMALLEST && (last - desk) / gaps < touching * scale) {
+      scale -= 0.05;
+      [desk, last] = room(scale);
+    }
+    const size = 34 * Math.abs(ux) + 24 * Math.abs(uy);
+    const gap = gaps > 0 ? Math.min(size, (last - desk) / gaps) : 0;
+    return [...at(desk + same.indexOf(letter) * gap), scale];
   }
 
   /** 상태를 그대로 그린다. events 가 있으면 그 일이 일어나는 모습을 덧붙인다. */
@@ -210,22 +226,27 @@ export class Board {
     for (const [id, token] of this.tokens) {
       if (alive.has(id)) continue;
       this.tokens.delete(id);
+      token.touch.remove();
       if (moving && first?.letter.id === id) this.#flyAway(token, first);
       else token.remove();
     }
     for (const letter of state.bag) {
-      const [x, y] = this.#spot(letter, state.bag);
+      const [x, y, scale] = this.#spot(letter, state.bag);
       let token = this.tokens.get(letter.id);
       const fresh = !token;
       if (fresh) {
-        token = el('g', { class: 'token' }, `<rect class="touch" x="-22" y="-20" width="44" height="40"/>${envelopeArt(letter.say)}${letter.day === null ? '' : `<g transform="translate(16 -11)"><circle class="day-dot" r="8"/><text class="day" y="3.6">${letter.day}</text></g>`}`);
-        token.addEventListener('click', () => this.onPick(letter.id));
+        token = el('g', { class: 'token' }, `${envelopeArt(letter.say)}${letter.day === null ? '' : `<g transform="translate(16 -11)"><circle class="day-dot" r="8"/><text class="day" y="3.6">${letter.day}</text></g>`}`);
+        token.dataset.id = letter.id;
+        token.touch = el('rect', { class: 'touch', x: -22, y: -20, width: 44, height: 40 });
+        for (const node of [token, token.touch]) node.addEventListener('click', () => this.onPick(letter.id));
         this.letters.append(token);
+        this.touches.append(token.touch);
         this.tokens.set(letter.id, token);
       }
-      const to = `translate(${x}px, ${y}px)`;
+      const to = `translate(${x}px, ${y}px) scale(${scale})`;
       const from = token.style.transform;
       token.style.transform = to;
+      token.touch.style.transform = to;
       if (!moving) continue;
       if (fresh) {
         const home = this.level.houses[letter.from];
