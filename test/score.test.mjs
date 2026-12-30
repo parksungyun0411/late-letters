@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  seals, readProgress, emptyProgress, record, replay, openChapters, dateText, dailyNumber, streak, trail, shareText, hashText,
+  seals, readProgress, emptyProgress, record, mergeProgress, replay, openChapters, dateText, dailyNumber, streak, trail, shareText, hashText,
 } from '../js/score.js';
 import { CHAPTERS } from '../js/levels.js';
 import { start, deliver } from '../js/engine.js';
+import { solve } from '../js/solver.js';
 import { board } from './helpers.mjs';
 
 test('도장은 최소 배달 수와 견줘 1개에서 3개', () => {
@@ -20,6 +21,30 @@ test('기록은 나아질 때만 바뀐다', () => {
   r = record(r, 'a', 5, 3);
   r = record(r, 'a', 7, 2);
   assert.deepEqual(r, { a: { used: 5, seals: 3 } });
+});
+
+test('다른 탭이 그사이 저장한 진행과 합치면 양쪽 기록이 모두 남는다', () => {
+  const mine = {
+    ...emptyProgress(),
+    levels: { a: { used: 5, seals: 2 }, b: { used: 4, seals: 3 } },
+    daily: { '2026-12-29': { used: 6, seals: 3 } },
+    endless: { seed: 'abc', number: 3, top: 2 },
+  };
+  const theirs = {
+    ...emptyProgress(),
+    levels: { a: { used: 7, seals: 3 }, c: { used: 9, seals: 1 } },
+    daily: { '2026-12-30': { used: 8, seals: 2 } },
+    endless: { seed: 'xyz', number: 2, top: 1 },
+    playing: { id: 'c', moves: [{ letterId: 0, copy: false }], hinted: false },
+    settings: { lang: 'en', sound: false },
+  };
+  assert.deepEqual(mergeProgress(mine, JSON.stringify(theirs)), {
+    ...theirs, // 설정과 풀다 만 판은 나중에 저장된 쪽
+    levels: { a: { used: 5, seals: 3 }, b: { used: 4, seals: 3 }, c: { used: 9, seals: 1 } },
+    daily: { '2026-12-29': { used: 6, seals: 3 }, '2026-12-30': { used: 8, seals: 2 } },
+    endless: { seed: 'xyz', number: 3, top: 2 },
+  });
+  assert.deepEqual(mergeProgress(mine, null), mine); // 저장이 막혔으면 이번 방문의 기록만 쓴다
 });
 
 test('저장 글이 깨졌거나 없으면 새로 시작한다', () => {
@@ -63,6 +88,13 @@ test('판과 맞지 않거나 깨진 이어 하기 기록은 버린다', () => {
   for (const playing of ['x', { id: 3, moves: [] }, { id: 'x' }, { id: 'x', moves: [] }, { id: 'x', moves: [{ letterId: 'a' }] }, { id: 'x', moves: [null] }]) {
     assert.equal(readProgress(JSON.stringify({ version: 1, playing })).playing, null);
   }
+});
+
+test('이미 끝난 수순은 이어서 풀 판으로 보지 않는다', () => {
+  const level = CHAPTERS[0].levels[0];
+  const { moves } = solve(level);
+  assert.equal(replay(level, moves), null);
+  assert.equal(replay(level, moves.slice(0, -1)).length, moves.length);
 });
 
 test('저장 글의 이상한 값은 버린다', () => {

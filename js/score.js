@@ -1,5 +1,5 @@
 // 도장(점수), 진행 기록, 공유 글. 저장소나 화면은 모르는 순수 함수만 둔다.
-import { start, deliver, TURN_OVER } from './engine.js';
+import { start, deliver, status, TURN_OVER } from './engine.js';
 
 /** 최소 배달이면 3개, 두 번까지 더 쓰면 2개, 그 밖에는 1개. 도움말을 봤으면 최대 2개. */
 export function seals(best, used, hinted = false) {
@@ -57,7 +57,7 @@ function cleanPlaying(playing) {
   return { id: playing.id, moves: playing.moves.map((m) => ({ letterId: m.letterId, copy: m.copy === true })), hinted: playing.hinted === true };
 }
 
-/** 풀다 만 판의 배달을 처음부터 다시 밟아 상태를 되살린다. 판과 맞지 않는 기록이면 null. */
+/** 풀다 만 판의 배달을 처음부터 다시 밟아 상태를 되살린다. 판과 맞지 않거나 이미 끝난 기록이면 null. */
 export function replay(level, moves) {
   const history = [start(level)];
   try {
@@ -65,7 +65,7 @@ export function replay(level, moves) {
   } catch {
     return null;
   }
-  return history;
+  return history.some((state) => status(state) === 'settled') ? null : history;
 }
 
 /** 더 나은 기록만 남긴다. */
@@ -73,6 +73,23 @@ export function record(records, id, used, earned) {
   const old = records[id];
   if (!old) return { ...records, [id]: { used, seals: earned } };
   return { ...records, [id]: { used: Math.min(old.used, used), seals: Math.max(old.seals, earned) } };
+}
+
+/** 탭을 여러 개 열어 두면 저장된 진행이 더 새로울 수 있다. 푼 기록은 양쪽을 합치고, 설정과 풀다 만 판은 저장된 쪽을 따른다. */
+export function mergeProgress(mine, text) {
+  if (text === null) return mine;
+  const saved = readProgress(text);
+  const join = (a, b) => Object.entries(b).reduce((all, [id, r]) => record(all, id, r.used, r.seals), a);
+  return {
+    ...saved,
+    levels: join(mine.levels, saved.levels),
+    daily: join(mine.daily, saved.daily),
+    endless: {
+      seed: saved.endless.seed ?? mine.endless.seed,
+      number: Math.max(mine.endless.number, saved.endless.number),
+      top: Math.max(mine.endless.top, saved.endless.top),
+    },
+  };
 }
 
 /** 주소의 # 뒤를 읽는다. 잘리거나 깨진 주소면 빈 글을 줘서 첫 화면으로 가게 한다. */

@@ -2,7 +2,7 @@
 import { start, deliver, status, bridgeOpen, isBridge, TURN_OVER } from './engine.js';
 import { CHAPTERS, LEVELS } from './levels.js';
 import {
-  seals, readProgress, record, replay, openChapters, dateText, streak, trail, shareText, hashText,
+  seals, readProgress, mergeProgress, record, replay, openChapters, dateText, streak, trail, shareText, hashText,
 } from './score.js';
 import { TEXT, houseName, shapeName, shapeMark, tell } from './text.js';
 import { Board, badgeArt, envelopeArt, letterText, still } from './board.js';
@@ -22,7 +22,10 @@ function readStore() {
   try { return localStorage.getItem(KEY); } catch { return null; }
 }
 
-function save() {
+/** 다른 탭이 그사이 저장한 진행을 먼저 합친 뒤에 바꾸고 저장한다. */
+function save(change) {
+  progress = mergeProgress(progress, readStore());
+  change();
   try { localStorage.setItem(KEY, JSON.stringify(progress)); } catch { /* 저장이 막힌 브라우저에서는 이번 판만 즐긴다 */ }
 }
 
@@ -47,26 +50,52 @@ const postmark = (n) => svg('0 0 34 22', `<circle cx="11" cy="11" r="8.5"/>${[5,
 function settingButtons() {
   return h('div', { class: 'settings' },
     h('button', {
-      type: 'button', class: 'plain', 'aria-pressed': String(progress.settings.sound), 'aria-label': progress.settings.sound ? t.soundOn : t.soundOff, title: progress.settings.sound ? t.soundOn : t.soundOff, onclick: toggleSound,
+      type: 'button', class: 'plain', 'data-setting': 'sound', 'aria-pressed': String(progress.settings.sound), 'aria-label': progress.settings.sound ? t.soundOn : t.soundOff, title: progress.settings.sound ? t.soundOn : t.soundOff, onclick: toggleSound,
     }, svg('0 0 24 24', `<path d="M4 9.5 H8 L13 5.5 V18.5 L8 14.5 H4 Z"/>${progress.settings.sound ? '<path class="open" d="M16 9 a4 4 0 0 1 0 6 M18.6 6.5 a8 8 0 0 1 0 11"/>' : '<path class="open" d="M16.5 9.5 l5 5 M21.5 9.5 l-5 5"/>'}`, 'icon')),
-    h('button', { type: 'button', class: 'plain', lang: lang() === 'ko' ? 'en' : 'ko', onclick: toggleLang }, t.otherLang));
+    h('button', { type: 'button', class: 'plain', 'data-setting': 'lang', lang: lang() === 'ko' ? 'en' : 'ko', onclick: toggleLang }, t.otherLang));
 }
 
+/** 단추를 새로 만들어도 보던 자리와 자판 초점은 그대로 둔다. */
+function inPlace(redraw) {
+  const name = (node) => ['href', 'data-setting', 'data-action', 'data-ids'].map((a) => node.getAttribute(a)).find(Boolean);
+  const held = name(document.activeElement);
+  const top = window.scrollY;
+  redraw();
+  window.scrollTo(0, top);
+  if (held) [...app.querySelectorAll('a, button')].find((node) => name(node) === held)?.focus({ preventScroll: true });
+}
+
+const showSettings = () => inPlace(() => document.querySelector('.settings')?.replaceWith(settingButtons()));
+
 function toggleSound() {
-  progress.settings.sound = !progress.settings.sound;
-  setSound(progress.settings.sound);
-  save();
-  document.querySelector('.settings').replaceWith(settingButtons());
+  const sound = !progress.settings.sound;
+  save(() => { progress.settings.sound = sound; });
+  setSound(sound);
+  showSettings();
 }
 
 function toggleLang() {
-  progress.settings.lang = lang() === 'ko' ? 'en' : 'ko';
-  save();
+  const other = lang() === 'ko' ? 'en' : 'ko';
+  save(() => { progress.settings.lang = other; });
+  changeLang();
+}
+
+function changeLang() {
   applyLang();
   if (game) {
     game.shared = null;
-    showGame();
-  } else showHome();
+    inPlace(showGame);
+  } else if (app.className === 'home') inPlace(showHome);
+}
+
+/** 다른 탭에서 푼 기록과 바꾼 설정을 이 탭에도 들인다. */
+function takeIn(text) {
+  const was = lang();
+  progress = mergeProgress(progress, text);
+  setSound(progress.settings.sound);
+  if (lang() !== was) changeLang();
+  else if (app.className === 'home') inPlace(showHome);
+  else showSettings();
 }
 
 function applyLang() {
@@ -133,6 +162,7 @@ function openGame(level, mode, more = {}) {
   const history = left && replay(level, left.moves);
   if (history) Object.assign(game, { history, moves: left.moves.slice(), hinted: left.hinted, message: () => (left.moves.length > 0 ? t.resumed : '') });
   showGame();
+  keep();
 }
 
 async function prepare(name, input, then) {
@@ -166,8 +196,8 @@ function route() {
 
 function openEndless(fresh = false) {
   if (fresh || !progress.endless.seed) {
-    progress.endless.seed = Math.random().toString(36).slice(2, 8);
-    save();
+    const seed = Math.random().toString(36).slice(2, 8);
+    save(() => { progress.endless.seed = seed; });
   }
   const { seed, number } = progress.endless;
   prepare('endless', { seed, number }, (made) => openGame(made, 'endless', { number }));
@@ -176,9 +206,10 @@ function openEndless(fresh = false) {
 /** 새로 고치거나 나갔다 와도 이어서 하도록 풀던 판 하나를 남긴다. 배달 전이라도 도움말을 봤으면 그 표시를 남긴다. */
 function keep() {
   const { id } = game.level;
-  if ((game.moves.length > 0 || game.hinted) && status(now()) !== 'settled') progress.playing = { id, moves: game.moves.slice(), hinted: game.hinted };
-  else if (progress.playing?.id === id) progress.playing = null;
-  save();
+  save(() => {
+    if ((game.moves.length > 0 || game.hinted) && status(now()) !== 'settled') progress.playing = { id, moves: game.moves.slice(), hinted: game.hinted };
+    else if (progress.playing?.id === id) progress.playing = null;
+  });
 }
 
 function gameTitle() {
@@ -214,7 +245,7 @@ function showGame() {
   board = new Board(parts.board, { onPick: pick });
   board.open(level, lang());
   window.scrollTo(0, 0);
-  update([]);
+  draw([]);
 }
 
 const LOW_WATER = '<path class="deck" d="M3 9 Q16 3 29 9 M7 8 V15 M16 6 V15 M25 8 V15"/><path class="wave" d="M2 18.5 q3.5 -3 7 0 t7 0 t7 0 t7 0"/>';
@@ -268,13 +299,14 @@ function finish() {
   const used = game.moves.length;
   const earned = seals(game.level.best, used, game.hinted);
   game.earned = earned;
-  if (game.mode === 'story') progress.levels = record(progress.levels, game.level.id, used, earned);
-  if (game.mode === 'daily') progress.daily = record(progress.daily, game.date, used, earned);
-  if (game.mode === 'endless' && game.number === progress.endless.number) {
-    progress.endless.number += 1;
-    progress.endless.top += 1;
-  }
-  save();
+  save(() => {
+    if (game.mode === 'story') progress.levels = record(progress.levels, game.level.id, used, earned);
+    if (game.mode === 'daily') progress.daily = record(progress.daily, game.date, used, earned);
+    if (game.mode === 'endless' && game.number === progress.endless.number) {
+      progress.endless.number += 1;
+      progress.endless.top += 1;
+    }
+  });
   playSettled(now().flags[0]);
   board.cheer();
 }
@@ -356,8 +388,12 @@ async function share() {
 /* 다시 그리기 */
 
 function update(events) {
-  const state = now();
   keep();
+  draw(events);
+}
+
+function draw(events) {
+  const state = now();
   const focused = document.activeElement;
   const cardIndex = [...parts.desk.querySelectorAll('.card')].indexOf(focused);
   const action = focused?.dataset?.action;
@@ -508,7 +544,8 @@ function showActions() {
 
 document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || !game || e.target.matches?.('textarea')) return;
-  const key = e.key.toLowerCase();
+  // 한글 입력 상태에서는 Z 자리의 글자가 'ㅋ' 으로 들어온다. 로마자가 아니면 자판의 자리로 읽는다.
+  const key = (/^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.code.slice(3) : e.key).toLowerCase();
   if (/^[1-9]$/.test(key)) {
     const pile = piles(now())[Number(key) - 1];
     if (pile && status(now()) === 'playing') pick(pile[0].id);
@@ -532,6 +569,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('hashchange', route);
+window.addEventListener('storage', (e) => { if (e.key === KEY && e.newValue !== null) takeIn(e.newValue); });
 setSound(progress.settings.sound);
 applyLang();
 route();

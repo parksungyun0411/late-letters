@@ -326,6 +326,95 @@ async function solved(page, name) {
   await context.close();
 }
 
+// 7. 한글 입력 상태의 단축키, 자판 초점, 이미 끝난 수순이 저장된 경우.
+{
+  const { context, page } = await open({ viewport: { width: 1280, height: 800 } }, '#copy-1');
+  const level = LEVELS.find((l) => l.id === 'copy-1');
+  const all = Object.fromEntries(LEVELS.map((l) => [l.id, { used: 99, seals: 1 }]));
+  await page.evaluate((levels) => localStorage.setItem('late-letters', JSON.stringify({ version: 1, levels })), all);
+  await page.goto('about:blank');
+  await page.goto(`${url}#${level.id}`);
+  // 입력기를 켤 수는 없으니, 한글 입력 상태에서 브라우저가 넘기는 것과 같은 이벤트를 만들어 보낸다.
+  const korean = (key, code) => page.evaluate(([k, c]) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, code: c, bubbles: true, cancelable: true })), [key, code]);
+  const count = (n) => page.locator('.count', { hasText: `배달 ${n}번` }).waitFor({ timeout: 3000 });
+  await page.locator('.card').first().click();
+  await count(1);
+  await korean('ㅋ', 'KeyZ');
+  await count(0);
+  await page.locator('.card').first().click();
+  await count(1);
+  await korean('ㄱ', 'KeyR');
+  await count(0);
+  await korean('ㅊ', 'KeyC');
+  await page.locator('.carbon[aria-pressed="true"]').waitFor({ timeout: 3000 });
+  await korean('ㅡ', 'KeyM');
+  await page.locator('.settings button[aria-pressed="false"]').waitFor({ timeout: 3000 });
+  await korean('ㅗ', 'KeyH');
+  await page.locator('.card.hinted').waitFor({ timeout: 5000 });
+  await korean('ㅊ', 'KeyC'); // 먹지를 도로 내려놓는다
+  await play(page, level, solve(level).moves, 'click');
+  await page.locator('.result').waitFor();
+  await korean('ㅜ', 'KeyN');
+  await page.locator('h1', { hasText: LEVELS[LEVELS.indexOf(level) + 1].title.ko }).waitFor({ timeout: 3000 });
+  step('한글 입력 상태에서도 단축키가 들음');
+  await context.close();
+}
+{
+  for (const hash of ['', '#order-1']) {
+    const { context, page } = await open({ viewport: { width: 390, height: 844 } }, hash);
+    for (const at of [0, 1]) {
+      await page.locator('.settings button').nth(at).focus();
+      const top = await page.evaluate(() => window.scrollY);
+      await page.keyboard.press('Enter');
+      const after = await page.evaluate(() => ({ at: [...document.querySelectorAll('.settings button')].indexOf(document.activeElement), top: window.scrollY }));
+      assert.equal(after.at, at, `${hash || '첫 화면'}: 설정 단추 ${at}번을 누른 뒤 초점을 잃음`);
+      assert.ok(Math.abs(after.top - top) < 80, `${hash || '첫 화면'}: 설정 단추를 누르자 화면이 ${top}에서 ${after.top}으로 옮겨감`);
+    }
+    await context.close();
+  }
+  step('소리와 언어를 자판으로 바꿔도 초점이 그 단추에 남음');
+}
+{
+  const { context, page } = await open({ viewport: { width: 390, height: 844 } });
+  const { moves } = solve(LEVELS[0]);
+  await page.evaluate((playing) => localStorage.setItem('late-letters', JSON.stringify({ version: 1, playing })), { id: LEVELS[0].id, moves, hinted: false });
+  await page.goto('about:blank');
+  await page.goto(`${url}#${LEVELS[0].id}`);
+  await page.locator('.board svg').waitFor();
+  assert.equal(await page.locator('.result').count(), 0);
+  await play(page, LEVELS[0], moves, 'click');
+  await solved(page, '끝난 수순');
+  step('이미 끝난 수순이 저장돼 있으면 처음부터');
+  await context.close();
+}
+
+// 8. 탭 두 개를 열어 두고 번갈아 쓴다.
+{
+  const { context, page } = await open({ viewport: { width: 390, height: 844 } });
+  const other = await context.newPage();
+  await other.goto(url);
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')));
+  await page.locator('.cover .button').click();
+  await play(page, LEVELS[0], solve(LEVELS[0]).moves, 'click');
+  await solved(page, '탭 두 개');
+  await other.locator('.stamp.done').waitFor({ timeout: 3000 }); // 먼저 열어 둔 첫 화면에도 도장이 찍힌다
+  await other.locator('.settings button').nth(0).click();
+  await page.locator('.settings button[aria-pressed="false"]').waitFor({ timeout: 3000 });
+  assert.deepEqual(Object.keys((await stored()).levels), [LEVELS[0].id]);
+  // 두 탭에서 다른 판을 풀다가 한쪽에서 언어를 바꿔도, 마지막으로 만진 판이 풀다 만 판으로 남는다.
+  await page.locator('.result .button.main').click();
+  await page.locator('h1', { hasText: LEVELS[1].title.ko }).waitFor();
+  await page.locator('.card').first().click();
+  await other.goto(`${url}#${LEVELS[2].id}`);
+  await other.locator('.card').first().click();
+  await other.locator('.settings button').nth(1).click();
+  await page.locator('h1', { hasText: LEVELS[1].title.en }).waitFor({ timeout: 3000 });
+  assert.match(await page.locator('.count').textContent(), /1 deliver/);
+  assert.equal((await stored()).playing.id, LEVELS[2].id);
+  step('탭 두 개에서 번갈아 해도 기록이 지워지지 않고 설정이 함께 바뀜');
+  await context.close();
+}
+
 if (shots) {
   const all = Object.fromEntries(LEVELS.slice(0, 33).map((l, i) => [l.id, { used: 9, seals: 1 + ((i * 7) % 3) }]));
   const cases = [
