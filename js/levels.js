@@ -9,7 +9,7 @@ const RAW = [
     levels: [
       { map: 'pair', houses: 'p0 p-', roads: '01', letters: '01:0 01:1', best: 2,
         title: { ko: '어제와 오늘', en: 'Yesterday and today' },
-        note: { ko: '편지를 눌러 모두 배달하세요. 다 배달했을 때 두 집의 깃발이 같으면 됩니다.', en: 'Tap the letters to deliver them all. Both houses should end up flying the same flag.' } },
+        note: { ko: '편지를 눌러 배달하세요. 두 집의 깃발이 같고 가방에 다른 말이 남지 않으면 끝납니다.', en: 'Tap a letter to deliver it. You are done when both flags match and no letter in the bag says otherwise.' } },
       { map: 'bend', houses: 'p0 p- p-', roads: '01 12', letters: '01:1 01:0', best: 4,
         title: { ko: '건너 건너', en: 'Pass it on' },
         note: { ko: '깃발이 바뀐 집은 화살표 쪽 이웃에게 새 편지를 씁니다.', en: 'A house that changes its flag writes to every neighbour its arrows point to.' } },
