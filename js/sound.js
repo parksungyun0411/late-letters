@@ -9,7 +9,7 @@ function audio() {
   const Audio = window.AudioContext ?? window.webkitAudioContext;
   if (!Audio) return null;
   context ??= new Audio();
-  if (context.state === 'suspended') context.resume();
+  if (context.state === 'suspended') context.resume().catch(() => {}); // 새로 고치거나 떠나면 거부된다
   return context;
 }
 

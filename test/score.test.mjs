@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  seals, readProgress, emptyProgress, record, replay, openChapters, dateText, dailyNumber, streak, trail, shareText,
+  seals, readProgress, emptyProgress, record, replay, openChapters, dateText, dailyNumber, streak, trail, shareText, hashText,
 } from '../js/score.js';
 import { CHAPTERS } from '../js/levels.js';
 import { start, deliver } from '../js/engine.js';
@@ -46,6 +46,16 @@ test('풀다 만 판은 저장했다 읽어도 같은 상태로 이어진다', (
   const history = replay(level, playing.moves);
   assert.equal(history.length, 3);
   assert.deepEqual(history.at(-1), state);
+});
+
+test('배달하기 전에 도움말만 본 판도 도움말을 쓴 표시가 남는다', () => {
+  const playing = { id: 'x', moves: [], hinted: true };
+  assert.deepEqual(readProgress(JSON.stringify({ version: 1, playing })).playing, playing);
+});
+
+test('주소의 # 뒤를 읽고, 잘리거나 깨진 주소면 빈 글을 준다', () => {
+  assert.deepEqual(['', '#daily', '#order-1', '#order%2D1'].map(hashText), ['', 'daily', 'order-1', 'order-1']);
+  for (const broken of ['#%', '#%E0%A4%A', '#order-1%']) assert.equal(hashText(broken), '');
 });
 
 test('판과 맞지 않거나 깨진 이어 하기 기록은 버린다', () => {

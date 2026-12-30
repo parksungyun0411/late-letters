@@ -171,14 +171,34 @@ async function solved(page, name) {
   await page.locator('.card').nth(1).waitFor();
   assert.match(await page.locator('.count').textContent(), /배달 0번/);
   await play(page, LEVELS[0], solve(LEVELS[0]).moves, 'click');
-  await page.locator('.result').waitFor();
+  await page.locator('.result .marks-2').waitFor(); // 되돌리고 새로 열어도 도움말을 쓴 표시는 남는다
   step('새로 고쳐도 풀던 판이 이어지고, 되돌린 판과 끝낸 판은 처음부터');
   await page.locator('.result .button', { hasText: '다시 풀기' }).click();
   assert.equal(await page.locator('.card').count(), 2);
   await page.locator('.token').nth(0).click(); // 마을 위의 편지를 눌러도 배달된다
   assert.equal(await page.locator('.card').count(), 1);
   step('마을 그림의 편지를 눌러 배달');
+  await page.goto(`${url}#order-2`);
+  await page.locator('h1', { hasText: LEVELS[1].title.ko }).waitFor();
+  await page.locator('[data-action="hint"]').click();
+  await page.locator('.hinted').first().waitFor();
+  await page.reload();
+  await page.locator('.card').first().waitFor();
+  assert.equal(await page.locator('.message').textContent(), '');
+  await play(page, LEVELS[1], solve(LEVELS[1]).moves, 'click');
+  await page.locator('.result .marks-2').waitFor();
+  await page.locator('.result .button', { hasText: '다시 풀기' }).click();
+  await play(page, LEVELS[1], solve(LEVELS[1]).moves, 'click');
+  await solved(page, '다시 풀기');
+  step('배달 전에 도움말만 보고 새로 고쳐도 도장 두 개, 끝낸 뒤 다시 풀면 세 개');
   await context.close();
+
+  for (const hash of ['#%', '#%E0%A4%A']) {
+    const broken = await open({ viewport: { width: 390, height: 844 } }, hash);
+    await broken.page.locator('.cover .button').waitFor({ timeout: 5000 });
+    await broken.context.close();
+  }
+  step('깨진 주소로 열어도 첫 화면');
 }
 
 // 4. 오늘의 판과 끝없는 우체국.

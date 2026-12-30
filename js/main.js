@@ -2,7 +2,7 @@
 import { start, deliver, status, bridgeOpen, isBridge, TURN_OVER } from './engine.js';
 import { CHAPTERS, LEVELS } from './levels.js';
 import {
-  seals, readProgress, record, replay, openChapters, dateText, streak, trail, shareText,
+  seals, readProgress, record, replay, openChapters, dateText, streak, trail, shareText, hashText,
 } from './score.js';
 import { TEXT, houseName, shapeName, shapeMark, tell } from './text.js';
 import { Board, badgeArt, envelopeArt, letterText, still } from './board.js';
@@ -131,7 +131,7 @@ function openGame(level, mode, more = {}) {
   game = { level, mode, history: [start(level)], moves: [], carbon: false, hinted: false, message: () => '', tip: null, shared: null, ...more };
   const left = progress.playing?.id === level.id ? progress.playing : null;
   const history = left && replay(level, left.moves);
-  if (history) Object.assign(game, { history, moves: left.moves.slice(), hinted: left.hinted, message: () => t.resumed });
+  if (history) Object.assign(game, { history, moves: left.moves.slice(), hinted: left.hinted, message: () => (left.moves.length > 0 ? t.resumed : '') });
   showGame();
 }
 
@@ -150,7 +150,7 @@ async function prepare(name, input, then) {
 }
 
 function route() {
-  const where = decodeURIComponent(location.hash.slice(1));
+  const where = hashText(location.hash);
   const level = LEVELS.find((l) => l.id === where);
   if (level && openChapters(CHAPTERS, progress.levels)[CHAPTERS.indexOf(chapterOf(level))]) {
     openGame(level, 'story');
@@ -173,10 +173,10 @@ function openEndless(fresh = false) {
   prepare('endless', { seed, number }, (made) => openGame(made, 'endless', { number }));
 }
 
-/** 새로 고치거나 나갔다 와도 이어서 하도록 풀던 판 하나를 남긴다. */
+/** 새로 고치거나 나갔다 와도 이어서 하도록 풀던 판 하나를 남긴다. 배달 전이라도 도움말을 봤으면 그 표시를 남긴다. */
 function keep() {
   const { id } = game.level;
-  if (game.moves.length > 0 && status(now()) !== 'settled') progress.playing = { id, moves: game.moves.slice(), hinted: game.hinted };
+  if ((game.moves.length > 0 || game.hinted) && status(now()) !== 'settled') progress.playing = { id, moves: game.moves.slice(), hinted: game.hinted };
   else if (progress.playing?.id === id) progress.playing = null;
   save();
 }
@@ -292,6 +292,7 @@ function undo(steps = 1) {
 
 function restart() {
   if (!game) return;
+  if (status(now()) === 'settled') game.hinted = false; // 끝낸 판을 다시 풀 때는 도움말을 쓰지 않은 것으로 센다
   undo(game.history.length - 1);
 }
 

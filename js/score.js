@@ -52,7 +52,8 @@ function cleanRecords(records) {
 
 function cleanPlaying(playing) {
   if (typeof playing?.id !== 'string' || !Array.isArray(playing.moves)) return null;
-  if (playing.moves.length === 0 || !playing.moves.every((m) => Number.isInteger(m?.letterId))) return null;
+  if (!playing.moves.every((m) => Number.isInteger(m?.letterId))) return null;
+  if (playing.moves.length === 0 && playing.hinted !== true) return null;
   return { id: playing.id, moves: playing.moves.map((m) => ({ letterId: m.letterId, copy: m.copy === true })), hinted: playing.hinted === true };
 }
 
@@ -72,6 +73,15 @@ export function record(records, id, used, earned) {
   const old = records[id];
   if (!old) return { ...records, [id]: { used, seals: earned } };
   return { ...records, [id]: { used: Math.min(old.used, used), seals: Math.max(old.seals, earned) } };
+}
+
+/** 주소의 # 뒤를 읽는다. 잘리거나 깨진 주소면 빈 글을 줘서 첫 화면으로 가게 한다. */
+export function hashText(hash) {
+  try {
+    return decodeURIComponent(hash.slice(1));
+  } catch {
+    return '';
+  }
 }
 
 export const NEED_TO_OPEN = 3;
