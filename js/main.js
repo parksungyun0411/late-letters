@@ -2,7 +2,7 @@
 import { start, deliver, status, bridgeOpen, isBridge, TURN_OVER } from './engine.js';
 import { CHAPTERS, LEVELS } from './levels.js';
 import {
-  seals, readProgress, record, openChapters, dateText, streak, trail, shareText,
+  seals, readProgress, record, replay, openChapters, dateText, streak, trail, shareText,
 } from './score.js';
 import { TEXT, houseName, shapeName, shapeMark, tell } from './text.js';
 import { Board, badgeArt, envelopeArt, letterText, still } from './board.js';
@@ -129,6 +129,9 @@ const levelName = (level) => `${chapterOf(level).name[lang()]} ${chapterOf(level
 
 function openGame(level, mode, more = {}) {
   game = { level, mode, history: [start(level)], moves: [], carbon: false, hinted: false, message: () => '', tip: null, shared: null, ...more };
+  const left = progress.playing?.id === level.id ? progress.playing : null;
+  const history = left && replay(level, left.moves);
+  if (history) Object.assign(game, { history, moves: left.moves.slice(), hinted: left.hinted, message: () => t.resumed });
   showGame();
 }
 
@@ -168,6 +171,14 @@ function openEndless(fresh = false) {
   }
   const { seed, number } = progress.endless;
   prepare('endless', { seed, number }, (made) => openGame(made, 'endless', { number }));
+}
+
+/** 새로 고치거나 나갔다 와도 이어서 하도록 풀던 판 하나를 남긴다. */
+function keep() {
+  const { id } = game.level;
+  if (game.moves.length > 0 && status(now()) !== 'settled') progress.playing = { id, moves: game.moves.slice(), hinted: game.hinted };
+  else if (progress.playing?.id === id) progress.playing = null;
+  save();
 }
 
 function gameTitle() {
@@ -345,6 +356,7 @@ async function share() {
 
 function update(events) {
   const state = now();
+  keep();
   const focused = document.activeElement;
   const cardIndex = [...parts.desk.querySelectorAll('.card')].indexOf(focused);
   const action = focused?.dataset?.action;

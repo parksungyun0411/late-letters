@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  seals, readProgress, emptyProgress, record, openChapters, dateText, dailyNumber, streak, trail, shareText,
+  seals, readProgress, emptyProgress, record, replay, openChapters, dateText, dailyNumber, streak, trail, shareText,
 } from '../js/score.js';
 import { CHAPTERS } from '../js/levels.js';
+import { start, deliver } from '../js/engine.js';
 import { board } from './helpers.mjs';
 
 test('도장은 최소 배달 수와 견줘 1개에서 3개', () => {
@@ -31,6 +32,27 @@ test('저장한 진행을 그대로 다시 읽는다', () => {
   p.endless = { seed: 'x', number: 7, top: 6 };
   p.settings = { lang: 'en', sound: false };
   assert.deepEqual(readProgress(JSON.stringify(p)), p);
+});
+
+test('풀다 만 판은 저장했다 읽어도 같은 상태로 이어진다', () => {
+  const level = { ...board('pair', 'p0 p0', '01 10', '01:1 01:0', { copies: 1 }), id: 'x' };
+  const first = start(level).bag[0].id;
+  const moves = [{ letterId: first, copy: true }, { letterId: first, copy: false }];
+  const p = { ...emptyProgress(), playing: { id: 'x', moves, hinted: true } };
+  const { playing } = readProgress(JSON.stringify(p));
+  assert.deepEqual(playing, p.playing);
+  let state = start(level);
+  for (const m of moves) state = deliver(level, state, m.letterId, m).state;
+  const history = replay(level, playing.moves);
+  assert.equal(history.length, 3);
+  assert.deepEqual(history.at(-1), state);
+});
+
+test('판과 맞지 않거나 깨진 이어 하기 기록은 버린다', () => {
+  assert.equal(replay(board('pair', 'p0 p0', '01', '01:1'), [{ letterId: 999, copy: false }]), null);
+  for (const playing of ['x', { id: 3, moves: [] }, { id: 'x' }, { id: 'x', moves: [] }, { id: 'x', moves: [{ letterId: 'a' }] }, { id: 'x', moves: [null] }]) {
+    assert.equal(readProgress(JSON.stringify({ version: 1, playing })).playing, null);
+  }
 });
 
 test('저장 글의 이상한 값은 버린다', () => {

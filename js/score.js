@@ -12,6 +12,7 @@ export const emptyProgress = () => ({
   levels: {}, // 판 id → { used, seals }
   daily: {}, // 날짜 → { used, seals }
   endless: { seed: null, number: 1, top: 0 },
+  playing: null, // 풀다 만 판 { id, moves, hinted }
   settings: { lang: 'ko', sound: true },
 });
 
@@ -34,6 +35,7 @@ export function readProgress(text) {
       number: Number.isInteger(saved.endless?.number) && saved.endless.number > 0 ? saved.endless.number : 1,
       top: Number.isInteger(saved.endless?.top) && saved.endless.top > 0 ? saved.endless.top : 0,
     },
+    playing: cleanPlaying(saved.playing),
     settings: {
       lang: saved.settings?.lang === 'en' ? 'en' : 'ko',
       sound: saved.settings?.sound !== false,
@@ -46,6 +48,23 @@ function cleanRecords(records) {
   return Object.fromEntries(Object.entries(records)
     .filter(([, r]) => Number.isInteger(r?.used) && r.seals >= 1 && r.seals <= 3)
     .map(([id, r]) => [id, { used: r.used, seals: r.seals }]));
+}
+
+function cleanPlaying(playing) {
+  if (typeof playing?.id !== 'string' || !Array.isArray(playing.moves)) return null;
+  if (playing.moves.length === 0 || !playing.moves.every((m) => Number.isInteger(m?.letterId))) return null;
+  return { id: playing.id, moves: playing.moves.map((m) => ({ letterId: m.letterId, copy: m.copy === true })), hinted: playing.hinted === true };
+}
+
+/** 풀다 만 판의 배달을 처음부터 다시 밟아 상태를 되살린다. 판과 맞지 않는 기록이면 null. */
+export function replay(level, moves) {
+  const history = [start(level)];
+  try {
+    for (const m of moves) history.push(deliver(level, history.at(-1), m.letterId, m).state);
+  } catch {
+    return null;
+  }
+  return history;
 }
 
 /** 더 나은 기록만 남긴다. */
