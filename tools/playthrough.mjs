@@ -38,11 +38,33 @@ const noSideScroll = async (page, name) => {
   if (over > 0) problems.push(`${name}: 가로로 ${over}px 넘침`);
 };
 
+/** 마을 그림에서 한가운데를 눌렀을 때 그 편지가 잡히지 않는 봉투. 움직이는 중에는 재지 않는다. */
+function misplaced() {
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) return [];
+  return [...document.querySelectorAll('.token')].filter((token) => {
+    const r = token.querySelector('.env').getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    return hit?.closest('.board') && hit.closest('.token') !== token;
+  }).map((token) => token.dataset.id);
+}
+
+/** 첫 화면의 소인 그림이 글이나 단추를 덮은 넓이. */
+function coveredText() {
+  const mark = document.querySelector('.cover .postmark').getBoundingClientRect();
+  const range = document.createRange();
+  return [...document.querySelectorAll('.cover h1, .cover p, .cover .button')].flatMap((node) => {
+    range.selectNodeContents(node);
+    return node.matches('.button') ? [node.getBoundingClientRect()] : [...range.getClientRects()];
+  }).reduce((sum, r) => sum + Math.max(0, Math.min(r.right, mark.right) - Math.max(r.left, mark.left)) * Math.max(0, Math.min(r.bottom, mark.bottom) - Math.max(r.top, mark.top)), 0);
+}
+
 /** 답을 따라 한 통씩 배달한다. how 는 편지를 고르는 방식. */
 async function play(page, level, moves, how) {
   await page.locator('.card').first().waitFor();
   let state = start(level);
   for (const [turn, m] of moves.entries()) {
+    const wrong = await page.evaluate(misplaced);
+    assert.deepEqual(wrong, [], `${level.id}: 봉투를 눌러도 다른 편지가 잡힘`);
     const letter = state.bag.find((l) => l.id === m.letterId);
     const cards = page.locator('.card');
     const ids = await cards.evaluateAll((all) => all.map((c) => c.dataset.ids.split(',').map(Number)));
@@ -119,6 +141,10 @@ async function solved(page, name) {
   assert.match(await page.locator('.message').textContent(), /다른 말이 남아/); // 누른 뒤에는 결과
   await page.locator('.card').first().click();
   await page.locator('.stuck').waitFor();
+  await page.locator('.settings button').nth(1).click();
+  assert.match(await page.locator('.message').textContent(), /^Well: switched to circle/);
+  await page.locator('.settings button').nth(1).click();
+  assert.match(await page.locator('.message').textContent(), /^우물: 깃발을 동그라미/);
   await page.locator('[data-action="hint"]').click();
   await page.locator('[data-action="undo"].hinted').waitFor();
   assert.match(await page.locator('.message').textContent(), /2번 되돌리면/);
@@ -152,6 +178,12 @@ async function solved(page, name) {
     await page.locator('h1', { hasText: `${number}번째 판` }).waitFor({ timeout: 20000 });
     const seed = await page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')).endless.seed);
     const level = generate(seed, number);
+    if (level.tide) {
+      assert.match(await page.locator('.village .legend[open]').textContent(), /떠내려갑니다/);
+      await play(page, level, solve(level).moves.slice(0, 1), 'click');
+      assert.equal(await page.locator('.side .legend:not([open])').count(), 1);
+      await page.locator('[data-action="undo"]').click();
+    }
     await play(page, level, solve(level).moves, 'click');
     await solved(page, `endless ${number}`);
     if (number < 8) await page.locator('.result .button.main').click();
@@ -198,6 +230,33 @@ async function solved(page, name) {
     }
   }
   step('320px 에서 두 언어로 모든 판의 배치');
+
+  for (const lang of ['ko', 'en']) {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.evaluate(([levels, settings]) => localStorage.setItem('late-letters', JSON.stringify({ version: 1, levels, settings })), [all, { lang, sound: false }]);
+    for (const level of LEVELS) {
+      await page.goto('about:blank');
+      await page.goto(`${url}#${level.id}`);
+      await page.locator('.card').first().waitFor();
+      const hidden = await page.evaluate(() => {
+        const top = document.querySelector('.actions').getBoundingClientRect().top;
+        return [...document.querySelectorAll('.card')].filter((c) => c.getBoundingClientRect().bottom > top + 1).length;
+      });
+      if (hidden > 0) problems.push(`360x740 ${lang} ${level.id}: 단추 줄에 가린 카드 ${hidden}장`);
+    }
+    for (const levels of [{}, all]) {
+      await page.evaluate(([l, settings]) => localStorage.setItem('late-letters', JSON.stringify({ version: 1, levels: l, settings })), [levels, { lang, sound: false }]);
+      for (const width of [320, 360, 375, 390, 412, 430, 768, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.goto('about:blank');
+        await page.goto(url);
+        await page.locator('.cover').waitFor();
+        const area = await page.evaluate(coveredText);
+        if (area > 0) problems.push(`${width}px ${lang} 첫 화면: 소인이 글을 ${Math.round(area)}px² 덮음`);
+      }
+    }
+  }
+  step('360x740 에서 가린 카드 없음, 여덟 가지 폭에서 소인이 글을 덮지 않음');
   await context.close();
 }
 
