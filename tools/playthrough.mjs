@@ -53,8 +53,9 @@ async function play(page, level, moves, how) {
     else if (how === 'arrows') {
       // 첫 배달 뒤에는 초점이 남은 편지로 옮겨 가 있다.
       const here = turn === 0 ? -1 : await page.evaluate(() => [...document.querySelectorAll('.card')].indexOf(document.activeElement));
+      if (turn > 0) assert.doesNotMatch(await page.locator('.message').textContent(), /바꿉니다|씁니다/, '결과 대신 미리보기가 보임');
       assert.ok(turn === 0 || here >= 0, `${level.id}: 배달 뒤 초점을 잃음`);
-      const steps = (at - here + ids.length) % ids.length;
+      const steps = here < 0 ? at + 1 : (at - here + ids.length) % ids.length;
       for (let k = 0; k < steps; k += 1) await page.keyboard.press('ArrowRight');
       await page.keyboard.press('Enter');
     } else if (how === 'tap') await cards.nth(at).tap();
@@ -93,7 +94,7 @@ async function solved(page, name) {
 // 2. 자판만으로 한 장씩: 숫자 열쇠와 화살표.
 {
   const { context, page } = await open({ viewport: { width: 1280, height: 800 } });
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab'); // 사파리는 기본 설정에서 Option 을 눌러야 링크로 간다
   await page.keyboard.press('Enter');
   for (const [i, level] of CHAPTERS[0].levels.entries()) {
     await page.locator('h1', { hasText: level.title.ko }).waitFor();
@@ -111,7 +112,11 @@ async function solved(page, name) {
 // 3. 틀렸을 때: 막힘 안내, 되돌리기, 도움말, 처음부터.
 {
   const { context, page } = await open({ viewport: { width: 390, height: 844 } }, '#order-1');
-  await page.locator('.card').nth(1).click();
+  await page.locator('.card').first().hover();
+  assert.match(await page.locator('.message').textContent(), /바꿉니다/); // 누르기 전에는 미리보기
+  await page.locator('.card').first().click();
+  await page.waitForTimeout(300);
+  assert.match(await page.locator('.message').textContent(), /다른 말이 남아/); // 누른 뒤에는 결과
   await page.locator('.card').first().click();
   await page.locator('.stuck').waitFor();
   await page.locator('[data-action="hint"]').click();
