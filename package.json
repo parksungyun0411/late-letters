@@ -1,0 +1,13 @@
+{
+  "name": "late-letters",
+  "version": "1.0.0",
+  "private": true,
+  "description": "편지 배달 순서만 골라 온 마을의 깃발을 하나로 맞추는 퍼즐 게임",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "python3 -m http.server 8080"
+  }
+}
