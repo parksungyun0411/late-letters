@@ -63,8 +63,10 @@ function toggleLang() {
   progress.settings.lang = lang() === 'ko' ? 'en' : 'ko';
   save();
   applyLang();
-  if (game) showGame();
-  else showHome();
+  if (game) {
+    game.shared = null;
+    showGame();
+  } else showHome();
 }
 
 function applyLang() {
@@ -126,7 +128,7 @@ const levelName = (level) => `${chapterOf(level).name[lang()]} ${chapterOf(level
 /* 판 열기 */
 
 function openGame(level, mode, more = {}) {
-  game = { level, mode, history: [start(level)], moves: [], carbon: false, hinted: false, message: '', tip: null, shared: null, ...more };
+  game = { level, mode, history: [start(level)], moves: [], carbon: false, hinted: false, message: () => '', tip: null, shared: null, ...more };
   showGame();
 }
 
@@ -187,6 +189,7 @@ function showGame() {
   parts.actions = h('div', { class: 'actions' });
   parts.tide = level.tide ? h('div', { class: 'tide' }) : null;
   const note = level.note?.[lang()];
+  parts.help = legend(level, mode);
 
   app.className = 'play';
   app.replaceChildren(
@@ -194,7 +197,7 @@ function showGame() {
       h('a', { class: 'plain back', href: '#', 'aria-label': t.home, title: t.home }, svg('0 0 24 24', '<path class="open" d="M14.5 5.5 L8 12 L14.5 18.5"/>', 'icon')),
       h('div', { class: 'where' }, mode === 'story' ? h('p', {}, levelName(level)) : null, h('h1', {}, gameTitle())),
       settingButtons()),
-    h('section', { class: 'village' }, note ? h('p', { class: 'note' }, note) : null, parts.board, parts.message, legend(level, mode)),
+    h('section', { class: 'village' }, note ? h('p', { class: 'note' }, note) : null, parts.board, parts.message),
     h('div', { class: 'side' }, ...[parts.tide, parts.desk, parts.actions].filter(Boolean)),
   );
   board = new Board(parts.board, { onPick: pick });
@@ -203,15 +206,19 @@ function showGame() {
   update([]);
 }
 
-/** 이 마을에 있는 특별한 집 설명. 장을 거치지 않고 온 사람도 볼 수 있게 한다. */
+const LOW_WATER = '<path class="deck" d="M3 9 Q16 3 29 9 M7 8 V15 M16 6 V15 M25 8 V15"/><path class="wave" d="M2 18.5 q3.5 -3 7 0 t7 0 t7 0 t7 0"/>';
+const HIGH_WATER = '<rect class="flood" x="0" y="0" width="32" height="22"/><path class="wave" d="M2 8 q3.5 -3 7 0 t7 0 t7 0 t7 0 M2 15 q3.5 -3 7 0 t7 0 t7 0 t7 0"/>';
+
+/** 이 마을에만 있는 집과 물때 설명. 장을 거치지 않고 온 사람도 볼 수 있게 한다. */
 function legend(level, mode) {
   const rows = [
     ['careful', t.legendCareful], ['dated', t.legendDated], ['boaster', t.legendBoaster],
   ].filter(([kind]) => level.houses.some((x) => x.kind === kind))
     .map(([kind, text]) => h('li', {}, svg('-14 -14 28 28', badgeArt(kind), 'badge-icon'), h('span', {}, text)));
+  if (level.tide) rows.push(h('li', {}, svg('0 0 32 22', LOW_WATER, 'badge-icon'), h('span', {}, t.legendTide)));
   if (level.letters.some((l) => l.say === TURN_OVER)) rows.push(h('li', {}, svg('-18 -14 36 28', envelopeArt(TURN_OVER), 'badge-icon'), h('span', {}, t.legendTurn)));
   if (rows.length === 0 || (mode === 'story' && level.note)) return null;
-  return h('details', { class: 'legend', open: mode !== 'story' }, h('summary', {}, t.legend), h('ul', {}, rows));
+  return h('details', { class: 'legend' }, h('summary', {}, t.legend), h('ul', {}, rows));
 }
 
 const now = () => game.history.at(-1);
@@ -235,10 +242,12 @@ function pick(letterId) {
   game.moves.push({ letterId, copy });
   game.carbon = false;
   game.tip = null;
-  game.message = tell(lang(), game.level, events, 'did');
   playEvents(events);
   const end = status(state);
-  if (end === 'playing' && state.flags.every((f) => f !== null && f === state.flags[0])) game.message += ` ${t.notYet}`;
+  const agreed = end === 'playing' && state.flags.every((f) => f !== null && f === state.flags[0]);
+  const { level } = game;
+  // 안내는 글이 아니라 글을 만드는 함수로 둔다. 언어를 바꾸면 그 언어로 다시 나온다.
+  game.message = () => tell(lang(), level, events, 'did') + (agreed ? ` ${t.notYet}` : '');
   if (end === 'settled') finish();
   if (end === 'stuck') playStuck();
   update(events);
@@ -266,7 +275,7 @@ function undo(steps = 1) {
   game.moves.splice(-back);
   game.carbon = false;
   game.tip = null;
-  game.message = '';
+  game.message = () => '';
   update([]);
 }
 
@@ -278,7 +287,8 @@ function restart() {
 function toggleCarbon() {
   if (now().copies <= 0 || status(now()) !== 'playing') return;
   game.carbon = !game.carbon;
-  game.message = game.carbon ? t.carbonOn : t.carbonOff;
+  const on = game.carbon;
+  game.message = () => (on ? t.carbonOn : t.carbonOff);
   update([]);
 }
 
@@ -286,7 +296,7 @@ async function hint() {
   if (!game || status(now()) === 'settled') return;
   const asked = game;
   const at = game.moves.length;
-  game.message = t.thinking;
+  game.message = () => t.thinking;
   showMessage();
   let tip;
   try {
@@ -299,9 +309,9 @@ async function hint() {
   game.tip = tip;
   if (tip.type === 'move') {
     const letter = now().bag.find((l) => l.id === tip.move.letterId);
-    game.message = t.hintMove(letterText(lang(), letter), tip.left, tip.move.copy);
+    game.message = () => t.hintMove(letterText(lang(), letter), tip.left, tip.move.copy);
   } else {
-    game.message = tip.type === 'undo' ? t.hintUndo(tip.steps, tip.certain) : t.hintUnknown;
+    game.message = () => (tip.type === 'undo' ? t.hintUndo(tip.steps, tip.certain) : t.hintUnknown);
   }
   update([]);
 }
@@ -342,6 +352,7 @@ function update(events) {
   if (parts.tide) showTide(state);
   showDesk(events.length > 0);
   showActions();
+  placeHelp();
   showMessage();
   const cards = parts.desk.querySelectorAll('.card');
   quiet = true;
@@ -352,11 +363,23 @@ function update(events) {
   mark();
 }
 
+/** 장을 거치지 않고 들어온 사람에게는 첫 배달 전까지 설명을 펴서 보여 준다. 그 뒤에는 접어서 단추 아래에 둔다. */
+function placeHelp() {
+  const { help } = parts;
+  if (!help) return;
+  const first = game.mode !== 'story' && game.moves.length === 0;
+  const place = document.querySelector(first ? '.village' : '.side');
+  if (help.parentNode === place) return;
+  help.open = first;
+  place.append(help);
+}
+
 function showMessage() {
-  parts.message.textContent = game.message;
+  const message = game.message();
+  parts.message.textContent = message;
   const state = now();
   const end = status(state);
-  live.textContent = end === 'settled' ? t.settled(shapeName(lang(), state.flags[0])) : end === 'stuck' ? `${game.message} ${t.stuck}` : game.message;
+  live.textContent = end === 'settled' ? t.settled(shapeName(lang(), state.flags[0])) : end === 'stuck' ? `${message} ${t.stuck}` : message;
 }
 
 function showTide(state) {
@@ -364,9 +387,7 @@ function showTide(state) {
   const cells = Array.from({ length: 7 }, (_, i) => {
     const open = bridgeOpen(game.level, state.turn + i);
     return h('li', { class: `${open ? 'low' : 'high'}${i === 0 ? ' now' : ''}` },
-      svg('0 0 32 22', open
-        ? '<path class="deck" d="M3 9 Q16 3 29 9 M7 8 V15 M16 6 V15 M25 8 V15"/><path class="wave" d="M2 18.5 q3.5 -3 7 0 t7 0 t7 0 t7 0"/>'
-        : '<rect class="flood" x="0" y="0" width="32" height="22"/><path class="wave" d="M2 8 q3.5 -3 7 0 t7 0 t7 0 t7 0 M2 15 q3.5 -3 7 0 t7 0 t7 0 t7 0"/>'),
+      svg('0 0 32 22', open ? LOW_WATER : HIGH_WATER),
       h('span', { class: 'unseen' }, open ? t.tideOpen : t.tideShut));
   });
   parts.tide.replaceChildren(
@@ -383,7 +404,7 @@ function showDesk(entering) {
     return;
   }
   const head = h('div', { class: 'desk-head' },
-    h('h2', {}, t.bag),
+    h('h2', {}, t.bag, end === 'stuck' ? null : h('span', { class: 'in-bag' }, t.bagCount(state.bag.length))),
     h('p', { class: 'count' }, h('span', {}, t.used(game.moves.length)), h('span', { class: 'best' }, t.best(game.level.best))));
   if (end === 'stuck') {
     parts.desk.replaceChildren(head, h('div', { class: 'stuck' }, h('strong', {}, t.stuck), h('p', {}, t.stuckHelp)));
@@ -412,7 +433,7 @@ function card(pile, index) {
   };
   const leave = () => {
     board.point([], 'picked');
-    parts.message.textContent = game.message;
+    parts.message.textContent = game.message();
   };
   return h('button', {
     type: 'button',

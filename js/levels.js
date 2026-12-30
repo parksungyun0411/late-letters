@@ -9,7 +9,7 @@ const RAW = [
     levels: [
       { map: 'pair', houses: 'p0 p-', roads: '01', letters: '01:0 01:1', best: 2,
         title: { ko: '어제와 오늘', en: 'Yesterday and today' },
-        note: { ko: '편지를 눌러 배달하세요. 두 집의 깃발이 같아지면 됩니다.', en: 'Tap a letter to deliver it. Get both houses flying the same flag.' } },
+        note: { ko: '편지를 눌러 모두 배달하세요. 다 배달했을 때 두 집의 깃발이 같으면 됩니다.', en: 'Tap the letters to deliver them all. Both houses should end up flying the same flag.' } },
       { map: 'bend', houses: 'p0 p- p-', roads: '01 12', letters: '01:1 01:0', best: 4,
         title: { ko: '건너 건너', en: 'Pass it on' },
         note: { ko: '깃발이 바뀐 집은 화살표 쪽 이웃에게 새 편지를 씁니다.', en: 'A house that changes its flag writes to every neighbour its arrows point to.' } },
@@ -27,7 +27,7 @@ const RAW = [
     levels: [
       { map: 'pair', houses: 'p0 p0', roads: '01 10', letters: '01:1 01:0', best: 3,
         title: { ko: '헛소문 한 통', en: 'One stray rumour' },
-        note: { ko: '어느 깃발이든 하나로 모이면 됩니다.', en: 'Any flag will do, as long as everyone agrees.' } },
+        note: { ko: '어느 깃발이든 모두 같으면 됩니다. 가방에 편지가 남아도 그 깃발과 같은 말뿐이면 끝납니다.', en: 'Any flag will do, as long as everyone flies it. Letters may stay in the bag if they all say the same as the flags.' } },
       { map: 'tri', houses: 'p0 p0 p0', roads: '01 10 21 20', letters: '21:1 20:0', best: 5,
         title: { ko: '불씨가 꺼질 때까지', en: 'Let it burn out' } },
       { map: 'star', houses: 'p1 p0 p0 p0', roads: '02 20 03 23 32 13', letters: '03:1 03:0', best: 7,
