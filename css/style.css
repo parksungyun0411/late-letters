@@ -142,7 +142,7 @@ details[open] > summary::before { content: "-"; }
 .where h1 { font-size: 1.0625rem; font-weight: 800; line-height: 1.3; letter-spacing: -0.01em; }
 .note { padding: 10px 14px; border-radius: 6px; background: var(--card); font-weight: 600; }
 .board { display: flex; justify-content: center; }
-.board svg { display: block; width: 100%; max-height: min(48dvh, 460px); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.board svg { display: block; width: 100%; max-height: min(50dvh, 460px); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
 .message { min-height: 3em; font-size: 0.9375rem; text-align: center; text-wrap: balance; color: var(--soft); }
 
 .ground { fill: var(--land); }
@@ -210,17 +210,17 @@ details[open] > summary::before { content: "-"; }
   border: 0; border-radius: 6px; background: var(--card); box-shadow: 0 1.5px 0 var(--line); text-align: left; font-size: 0.875rem; font-weight: 600; cursor: pointer;
 }
 .card-env { flex: none; width: 38px; height: 27px; }
-.route { display: flex; flex-wrap: wrap; column-gap: 4px; line-height: 1.25; min-width: 0; }
+.words { min-width: 0; line-height: 1.3; }
+.route { display: flex; flex-wrap: wrap; column-gap: 4px; }
 .arrow { color: var(--soft); }
 .over-bridge .arrow { padding: 0 3px; border-bottom: 3px solid var(--wave); }
-.date { margin-left: auto; padding: 0 5px; border: 1.5px solid var(--ink); border-radius: 4px; font-size: 0.75rem; white-space: nowrap; }
+.date { font-size: 0.8125rem; font-weight: 500; color: var(--soft); }
 .many { margin-left: auto; font-weight: 800; }
-.date + .many { margin-left: 0; }
 kbd { display: none; font: inherit; font-size: 0.75rem; font-weight: 600; color: var(--soft); }
 @media (hover: hover) and (pointer: fine) {
   kbd { display: inline; }
   .card kbd { margin-left: auto; }
-  .date + kbd, .many + kbd { margin-left: 0; }
+  .many + kbd { margin-left: 0; }
   .card:hover { box-shadow: 0 1.5px 0 var(--ink), 0 0 0 1.5px var(--ink); }
 }
 .carbon { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; margin-bottom: 8px; padding: 0 14px; border: 2px dashed var(--ink); border-radius: 6px; background: none; font-size: 0.875rem; cursor: pointer; }

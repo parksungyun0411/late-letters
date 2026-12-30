@@ -238,6 +238,7 @@ function pick(letterId) {
   game.message = tell(lang(), game.level, events, 'did');
   playEvents(events);
   const end = status(state);
+  if (end === 'playing' && state.flags.every((f) => f !== null && f === state.flags[0])) game.message += ` ${t.notYet}`;
   if (end === 'settled') finish();
   if (end === 'stuck') playStuck();
   update(events);
@@ -343,9 +344,11 @@ function update(events) {
   showActions();
   showMessage();
   const cards = parts.desk.querySelectorAll('.card');
+  quiet = true;
   if (status(state) === 'settled' && events.length > 0) parts.desk.querySelector('.button')?.focus({ preventScroll: true });
   else if (cardIndex >= 0) (cards[Math.min(cardIndex, cards.length - 1)] ?? parts.actions.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
   else if (action) document.querySelector(`[data-action="${action}"]:not(:disabled)`)?.focus({ preventScroll: true });
+  quiet = false;
   mark();
 }
 
@@ -393,6 +396,12 @@ function showDesk(entering) {
     h('ul', { class: 'cards' }, piles(state).map((pile, i) => h('li', {}, card(pile, i)))));
 }
 
+// 배달하면 다음 카드가 곧바로 포인터나 초점 밑에 놓인다. 그때 미리보기를 띄우면 방금 일어난 일을 읽을 수 없으므로,
+// 자리를 스스로 옮겼을 때만 띄운다.
+let quiet = false;
+let clickedAt = { clientX: -99, clientY: -99 };
+const movedAway = (e) => Math.hypot(e.clientX - clickedAt.clientX, e.clientY - clickedAt.clientY) > 24;
+
 function card(pile, index) {
   const [letter] = pile;
   const [from, to] = [houseName(lang(), letter.from), houseName(lang(), letter.to)];
@@ -410,15 +419,16 @@ function card(pile, index) {
     class: `card${isBridge(game.level, letter.from, letter.to) ? ' over-bridge' : ''}`,
     'data-ids': ids.join(),
     'aria-label': t.letterLabel(from, to, shapeName(lang(), letter.say), letter.day, pile.length),
-    onclick: () => pick(letter.id),
-    onpointerenter: (e) => { if (e.pointerType === 'mouse') peek(); },
+    onclick: (e) => { clickedAt = e; pick(letter.id); },
+    onpointermove: (e) => { if (e.pointerType === 'mouse' && movedAway(e)) peek(); },
     onpointerleave: leave,
-    onfocus: (e) => { if (e.target.matches(':focus-visible')) peek(); },
+    onfocus: (e) => { if (!quiet && e.target.matches(':focus-visible')) peek(); },
     onblur: leave,
   },
   svg('-18 -13 36 26', envelopeArt(letter.say), 'card-env'),
-  h('span', { class: 'route' }, h('span', {}, from), h('span', { class: 'arrow' }, '→'), h('span', {}, to)),
-  letter.day === null ? null : h('span', { class: 'date' }, t.day(letter.day)),
+  h('span', { class: 'words' },
+    h('span', { class: 'route' }, h('span', {}, from), h('span', { class: 'arrow' }, '→'), h('span', {}, to)),
+    letter.day === null ? null : h('span', { class: 'date' }, t.day(letter.day))),
   pile.length > 1 ? h('span', { class: 'many' }, `×${pile.length}`) : null,
   index < 9 ? h('kbd', {}, String(index + 1)) : null);
 }

@@ -1,5 +1,5 @@
 // 이야기 모드의 판. best 는 최소 배달 수이고 test/levels.test.mjs 가 풀이기로 다시 구해 맞는지 본다.
-// 후보는 tools/search-levels.mjs 로 찾았고, 각 장의 첫 판은 새 규칙만 보이도록 손으로 그렸다.
+// 후보는 tools/search-levels.mjs 로 찾았고, 마지막 장을 뺀 각 장의 첫 판은 새 규칙만 보이도록 손으로 그렸다.
 import { parseLevel } from './format.js';
 
 const RAW = [
@@ -7,8 +7,8 @@ const RAW = [
     id: 'order',
     name: { ko: '늦게 온 편지', en: 'Late letters' },
     levels: [
-      { map: 'pair', houses: 'p0 p-', roads: '01', letters: '01:1 01:0', best: 2,
-        title: { ko: '어제 쓴 편지, 오늘 쓴 편지', en: "Yesterday's letter, today's letter" },
+      { map: 'pair', houses: 'p0 p-', roads: '01', letters: '01:0 01:1', best: 2,
+        title: { ko: '어제와 오늘', en: 'Yesterday and today' },
         note: { ko: '편지를 눌러 배달하세요. 두 집의 깃발이 같아지면 됩니다.', en: 'Tap a letter to deliver it. Get both houses flying the same flag.' } },
       { map: 'bend', houses: 'p0 p- p-', roads: '01 12', letters: '01:1 01:0', best: 4,
         title: { ko: '건너 건너', en: 'Pass it on' },
