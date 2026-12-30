@@ -102,12 +102,12 @@ export class Board {
       const pair = [r.from, r.to].sort().join();
       if (r.bridge && !drawn.has(pair)) {
         drawn.add(pair);
-        const [x, y] = at((begin + end) / 2);
+        const [x, y] = this.#riverSpot(r);
         const half = Math.min(24, (end - begin) * 0.32);
         const turn = (Math.atan2(uy, ux) * 180) / Math.PI;
         const back = level.roads.some((q) => q.from === r.to && q.to === r.from) ? -LANE : 0;
         this.water.append(el('g', { class: 'river', transform: `translate(${x} ${y}) rotate(${turn}) translate(0 ${back})` },
-          `<path class="river-body" d="M${-half} -44 q-9 11 0 22 t0 22 t0 22 t0 22 H${half} q9 -11 0 -22 t0 -22 t0 -22 t0 -22 Z"/><path class="river-wave" d="M-10 -33 q5 -5 10 0 t10 0 M-10 33 q5 -5 10 0 t10 0"/>`));
+          `<path class="river-body" d="M${-half} -34 Q${-half} -50 0 -50 T${half} -34 q-7 12 0 23 t0 23 t0 22 Q${half} 50 0 50 T${-half} 34 q7 -12 0 -23 t0 -23 t0 -22 Z"/><path class="river-wave" d="M-10 -34 q5 -5 10 0 t10 0 M-10 36 q5 -5 10 0 t10 0"/>`));
       }
       const [ax, ay] = at(begin);
       const [bx, by] = at(end);
@@ -139,7 +139,21 @@ export class Board {
     const at = (d) => [a.x + ox + ux * d, a.y + oy + uy * d];
     const begin = clearance(ux, uy, ox, oy, 2, 2);
     const end = far - clearance(-ux, -uy, ox, oy, 3, 3);
-    return { ux, uy, at, begin, end, desk: clearance(ux, uy, ox, oy, 14, 9) };
+    const desk = clearance(ux, uy, ox, oy, 14, 9); // 첫 편지가 놓이는 곳
+    return { ux, uy, at, begin, end, desk, last: Math.max(desk, far - clearance(-ux, -uy, ox, oy, 11, 8)) };
+  }
+
+  /** 물길은 되도록 길 가운데에 놓되, 다른 길을 덮지 않는 자리를 고른다. */
+  #riverSpot(road) {
+    const { at, begin, end } = this.lines[this.level.roads.indexOf(road)];
+    const others = this.level.roads.flatMap((r, i) => ([r.from, r.to].sort().join() === [road.from, road.to].sort().join() ? [] : [this.lines[i]]));
+    const room = ([x, y]) => Math.min(60, ...others.map((o) => {
+      const [sx, sy] = o.at(o.begin);
+      const along = Math.max(0, Math.min(o.end - o.begin, (x - sx) * o.ux + (y - sy) * o.uy));
+      return Math.hypot(x - sx - along * o.ux, y - sy - along * o.uy);
+    }));
+    const spots = [0.5, 0.3, 0.7].map((part) => at(begin + (end - begin) * part));
+    return spots.reduce((best, spot) => (room(spot) > room(best) + 8 ? spot : best));
   }
 
   /** 편지는 쓴 집 앞에서부터 길을 따라 늘어선다. 자리가 모자라면 겹쳐 놓는다. */
@@ -147,7 +161,7 @@ export class Board {
     const line = this.lines[this.level.roads.findIndex((r) => r.from === letter.from && r.to === letter.to)];
     const same = bag.filter((l) => l.from === letter.from && l.to === letter.to);
     const size = 34 * Math.abs(line.ux) + 24 * Math.abs(line.uy);
-    const gap = same.length > 1 ? Math.min(size, (line.end - line.desk) / (same.length - 1)) : 0;
+    const gap = same.length > 1 ? Math.min(size, (line.last - line.desk) / (same.length - 1)) : 0;
     return line.at(line.desk + same.indexOf(letter) * gap);
   }
 
