@@ -59,9 +59,10 @@ function coveredText() {
 }
 
 /** 답을 따라 한 통씩 배달한다. how 는 편지를 고르는 방식. */
-async function play(page, level, moves, how) {
+async function play(page, level, moves, how, before = []) {
   await page.locator('.card').first().waitFor();
   let state = start(level);
+  for (const m of before) state = deliver(level, state, m.letterId, m).state;
   for (const [turn, m] of moves.entries()) {
     const wrong = await page.evaluate(misplaced);
     assert.deepEqual(wrong, [], `${level.id}: 봉투를 눌러도 다른 편지가 잡힘`);
@@ -155,6 +156,23 @@ async function solved(page, name) {
   await page.locator('.card').click();
   await page.locator('.result .marks-2').waitFor();
   step('막힘 안내, 되돌리기, 도움말, 도움말을 쓰면 도장 두 개');
+  await page.reload();
+  assert.equal(await page.locator('.card').count(), 2); // 끝낸 판은 처음부터
+  await page.locator('.card').first().click();
+  await page.locator('[data-action="hint"]').click();
+  await page.locator('.hinted').first().waitFor();
+  await page.reload();
+  await page.locator('.message', { hasText: '이어서' }).waitFor();
+  assert.match(await page.locator('.count').textContent(), /배달 1번/);
+  assert.equal(await page.locator('.card').count(), 1);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')).playing.hinted), true);
+  await page.locator('[data-action="undo"]').click();
+  await page.reload();
+  await page.locator('.card').nth(1).waitFor();
+  assert.match(await page.locator('.count').textContent(), /배달 0번/);
+  await play(page, LEVELS[0], solve(LEVELS[0]).moves, 'click');
+  await page.locator('.result').waitFor();
+  step('새로 고쳐도 풀던 판이 이어지고, 되돌린 판과 끝낸 판은 처음부터');
   await page.locator('.result .button', { hasText: '다시 풀기' }).click();
   assert.equal(await page.locator('.card').count(), 2);
   await page.locator('.token').nth(0).click(); // 마을 위의 편지를 눌러도 배달된다
@@ -184,12 +202,18 @@ async function solved(page, name) {
       assert.equal(await page.locator('.side .legend:not([open])').count(), 1);
       await page.locator('[data-action="undo"]').click();
     }
-    await play(page, level, solve(level).moves, 'click');
+    const { moves } = solve(level);
+    if (number === 8) {
+      await play(page, level, moves.slice(0, 2), 'click');
+      await page.reload();
+      await page.locator('.message', { hasText: '이어서' }).waitFor({ timeout: 20000 });
+      await play(page, level, moves.slice(2), 'click', moves.slice(0, 2));
+    } else await play(page, level, moves, 'click');
     await solved(page, `endless ${number}`);
     if (number < 8) await page.locator('.result .button.main').click();
   }
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')).endless.top), 8);
-  step('끝없는 우체국 8판');
+  step('끝없는 우체국 8판, 여덟째 판은 중간에 새로 고쳐 이어서');
   await context.close();
 }
 
