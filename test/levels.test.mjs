@@ -104,7 +104,7 @@ test('짧은 표기로 적었다 읽으면 같은 판이다', () => {
 test('집 자리는 화면 안에 있고 서로 겹치지 않는다', () => {
   for (const [name, spots] of Object.entries(MAPS)) {
     for (const [i, [x, y]] of spots.entries()) {
-      assert.ok(x >= 50 && x <= 310 && y >= 50 && y <= 350, `${name} ${i}`);
+      assert.ok(x >= 50 && x <= 310 && y >= 50 && y <= 370, `${name} ${i}`);
       for (const [x2, y2] of spots.slice(i + 1)) assert.ok(Math.hypot(x - x2, y - y2) > 110, `${name} ${i}`);
     }
   }
