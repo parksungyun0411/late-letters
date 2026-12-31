@@ -1,5 +1,5 @@
 // 마을 그림. 상태를 받아 SVG 로 그리고, 배달 한 번에 일어난 일을 짧게 움직여 보여 준다.
-import { bridgeOpen, TURN_OVER } from './engine.js';
+import { bridgeOpen } from './engine.js';
 import { TEXT, houseName, shapeMark, shapeName } from './text.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -300,4 +300,3 @@ export class Board {
 }
 
 export const letterText = (lang, letter) => `${houseName(lang, letter.from)} → ${houseName(lang, letter.to)}, ${shapeMark(lang, letter.say)}`;
-export const isTurning = (letter) => letter.say === TURN_OVER;

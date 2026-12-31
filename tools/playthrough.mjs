@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { serve } from './serve.mjs';
+import { pressEach, blocked, full } from './checks.mjs';
 import { CHAPTERS, LEVELS } from '../js/levels.js';
 import { start, deliver } from '../js/engine.js';
 import { solve } from '../js/solver.js';
@@ -22,9 +23,10 @@ const problems = [];
 const passed = [];
 const step = (name) => { passed.push(name); console.log('확인', name); };
 
-async function open(options, hash = '') {
+async function open(options, hash = '', init = undefined) {
   const context = await browser.newContext({ reducedMotion: 'reduce', ...options });
   const page = await context.newPage();
+  if (init) await page.addInitScript(init);
   page.on('console', (m) => { if (['error', 'warning'].includes(m.type())) problems.push(`${m.type()}: ${m.text()}`); });
   page.on('pageerror', (e) => problems.push(`오류: ${e.message}`));
   page.on('response', (r) => { if (r.status() >= 400) problems.push(`${r.status()} ${r.url()}`); });
@@ -413,6 +415,203 @@ async function solved(page, name) {
   assert.equal((await stored()).playing.id, LEVELS[2].id);
   step('탭 두 개에서 번갈아 해도 기록이 지워지지 않고 설정이 함께 바뀜');
   await context.close();
+}
+
+// 9. 누를 수 있는 것을 모두 자판으로 눌러 보고, 그때마다 초점이 남는지.
+{
+  const { context, page } = await open({ viewport: { width: 1280, height: 800 } });
+  const all = Object.fromEntries(LEVELS.map((l) => [l.id, { used: 99, seals: 1 }]));
+  const settle = async () => {
+    await page.waitForTimeout(20); // 주소가 바뀐 것은 다음 차례에 알려진다
+    await page.waitForFunction(() => !document.querySelector('.wait') && !document.querySelector('.message')?.textContent.startsWith('길을 찾는'), null, { timeout: 20000 });
+    await page.waitForTimeout(20);
+  };
+  const screen = (hash, { level, moves = [], levels = all, ...saved } = {}, then = async () => {}) => async () => {
+    await page.evaluate((text) => localStorage.setItem('late-letters', text), JSON.stringify({ version: 1, levels, settings: { sound: false }, playing: level && { id: level.id, moves }, ...saved }));
+    await page.goto('about:blank');
+    await page.goto(url + hash);
+    await page.locator('h1').waitFor({ timeout: 20000 });
+    await settle();
+    await then();
+  };
+  const [plain, copy] = ['order-1', 'copy-1'].map((id) => LEVELS.find((l) => l.id === id));
+  const endless = { seed: 'focus', number: 3, top: 2 };
+  const far = generate(endless.seed, endless.number);
+  const daily = dailyLevel(new Date());
+  const last = (level) => ({ level, moves: solve(level).moves.slice(0, -1) });
+  const finish = (level) => () => play(page, level, solve(level).moves.slice(-1), 'click', solve(level).moves.slice(0, -1));
+  const share = async () => {
+    await finish(plain)();
+    await page.locator('.result .button').nth(2).click();
+    await page.locator('.shared').waitFor();
+  };
+  const inBag = start(plain).bag.map((l) => ({ letterId: l.id }));
+  const screens = {
+    '첫 화면': screen('', { levels: {} }),
+    '다 푼 첫 화면': screen(''),
+    '판의 처음': screen('#order-1'),
+    '한 통 배달한 판': screen('#order-1', { level: plain, moves: inBag.slice(0, 1) }),
+    '막힌 판': screen('#order-1', { level: plain, moves: inBag }),
+    '끝낸 판': screen('#order-1', last(plain), finish(plain)),
+    '결과를 복사한 판': screen('#order-1', last(plain), share),
+    '먹지를 켠 판': screen('#copy-1', {}, () => page.keyboard.press('c')),
+    '먹지를 쓴 판': screen('#copy-1', { level: copy, moves: [{ letterId: start(copy).bag[0].id, copy: true }] }),
+    '오늘의 판': screen('#daily'),
+    '끝낸 오늘의 판': screen('#daily', last(daily), finish(daily)),
+    '끝없는 우체국': screen('#endless', { endless, level: far, moves: solve(far).moves.slice(0, 1) }),
+    '끝낸 끝없는 우체국': screen('#endless', { endless, ...last(far) }, finish(far)),
+  };
+  let tried = 0;
+  for (const [name, ready] of Object.entries(screens)) {
+    const keys = /^(한 통|막힌|끝낸 판|먹지를 켠|끝없는)/.test(name) ? ['Enter', 'z', 'r', 'h', 'c', 'm', 'n', '1', 'ArrowRight', 'Escape'] : ['Enter'];
+    for (const key of keys) {
+      const { tried: n, lost } = await pressEach(page, ready, settle, key);
+      assert.ok(n > 0, `${name}: 누를 것이 없음`);
+      tried += n;
+      if (lost.length > 0) problems.push(`${name}: 누른 뒤 초점을 잃음 ${lost.join(', ')}`);
+    }
+  }
+  step(`화면 ${Object.keys(screens).length}가지에서 자판으로 ${tried}번 눌러 봄`);
+  await context.close();
+}
+
+// 10. 도움말이 늦게 와도 그사이 달라진 판에는 쓰지 않는다.
+{
+  const { context, page } = await open({ viewport: { width: 390, height: 844 } }, '#order-1', () => {
+    window.Worker = class extends Worker { postMessage(m) { setTimeout(() => super.postMessage(m), 700); } };
+  });
+  const [first, second] = solve(LEVELS[0]).moves;
+  const card = (m) => page.locator(`.card[data-ids="${m.letterId}"]`);
+  await card(second).click();
+  await page.locator('[data-action="hint"]').click();
+  await page.locator('[data-action="undo"]').click();
+  await card(first).click();
+  const message = await page.locator('.message').textContent();
+  await page.waitForTimeout(1200);
+  assert.equal(await page.locator('.message').textContent(), message);
+  await card(second).click();
+  await solved(page, '늦은 도움말');
+  step('늦게 온 도움말은 버림');
+  await context.close();
+}
+
+// 11. 저장소가 막히거나 꽉 차거나 망가져도 이번 방문의 기록과 설정은 남는다.
+{
+  const seed = (page, text) => page.evaluate((v) => { window.full = false; localStorage.setItem('late-letters', v); }, text);
+  const stored = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')));
+  const reopen = async (page, hash = '') => { await page.goto('about:blank'); await page.goto(url + hash); };
+  const solveLevel = async (page, level) => {
+    await page.evaluate((id) => { location.hash = id; }, level.id);
+    await page.locator('h1', { hasText: level.title.ko }).waitFor();
+    await play(page, level, solve(level).moves, 'click');
+    await solved(page, level.id);
+  };
+  const home = async (page) => { await page.evaluate(() => { location.hash = ''; }); await page.locator('.cover').waitFor(); };
+  const done = (page) => page.locator('.stamp.done').count();
+  const sound = (page) => page.locator('.settings button').nth(0).getAttribute('aria-pressed');
+  const notice = (page) => page.locator('#unsaved').textContent();
+  const size = { viewport: { width: 390, height: 844 } };
+  const old = { version: 1, levels: { [LEVELS[0].id]: { used: 9, seals: 1 } }, settings: { lang: 'ko', sound: true } };
+
+  /** 소리를 끄고 세 판을 풀고 끝없는 우체국도 하나 푼 뒤에 모두 그대로인지. */
+  async function visit(page, name) {
+    await page.locator('.settings button').nth(0).click();
+    for (const level of LEVELS.slice(0, 3)) await solveLevel(page, level);
+    assert.equal(await sound(page), 'false', `${name}: 끈 소리가 다시 켜짐`);
+    await home(page);
+    assert.equal(await done(page), 3, `${name}: 푼 기록이 사라짐`);
+    assert.equal(await page.locator('.chapter.shut').count(), CHAPTERS.length - 2, `${name}: 다음 장이 열리지 않음`);
+    await page.evaluate(() => { location.hash = 'endless'; });
+    await page.locator('h1', { hasText: '1번째 판' }).waitFor({ timeout: 20000 });
+    const cards = page.locator('.card');
+    await cards.first().click();
+    await home(page);
+    await page.evaluate(() => { location.hash = 'endless'; });
+    await page.locator('.message', { hasText: '이어서' }).waitFor({ timeout: 20000 });
+    await home(page);
+    await page.locator('.settings button').nth(1).click();
+    assert.equal(await page.locator('h1').textContent(), 'Late Letters');
+    await page.locator('.settings button').nth(0).click();
+    assert.equal(await page.locator('h1').textContent(), 'Late Letters', `${name}: 고른 언어가 되돌아감`);
+    assert.equal(await sound(page), 'true');
+  }
+  const rows = {
+    '저장소가 막힘': async () => {
+      const { context, page } = await open(size, '', blocked);
+      await visit(page, '막힘');
+      assert.notEqual(await notice(page), '');
+      return context;
+    },
+    '처음 왔는데 꽉 참': async () => {
+      const { context, page } = await open(size, '', full);
+      await visit(page, '처음, 꽉 참');
+      assert.notEqual(await notice(page), '');
+      return context;
+    },
+    '예전 기록이 있고 꽉 참, 뒤에 공간이 남': async () => {
+      const { context, page } = await open(size, '', full);
+      await seed(page, JSON.stringify(old));
+      await reopen(page);
+      await visit(page, '꽉 참');
+      assert.notEqual(await notice(page), '');
+      assert.deepEqual(await stored(page), old);
+      await page.evaluate(() => { window.full = false; });
+      await page.locator('.settings button').nth(1).click();
+      assert.equal(await notice(page), '');
+      assert.equal(Object.keys((await stored(page)).levels).length, 3);
+      return context;
+    },
+    '망가진 값': async () => {
+      const { context, page } = await open(size);
+      const odd = '{"version":1,"levels":[1],"daily":3,"endless":"x","playing":{"id":1},"settings":[]}';
+      for (const text of [odd, '', '{', '[]', 'null', '"글"', '{"version":9}']) {
+        await seed(page, text);
+        await reopen(page);
+        assert.equal(await done(page), 0, text);
+        await solveLevel(page, LEVELS[0]);
+        assert.deepEqual(Object.keys((await stored(page)).levels), [LEVELS[0].id], text);
+        if (text === odd) continue;
+        // 쓰는 도중에 읽을 수 없게 되어도 이번 방문의 기록은 남는다
+        await seed(page, text);
+        await solveLevel(page, LEVELS[1]);
+        assert.equal(Object.keys((await stored(page)).levels).length, 2, `쓰는 도중 ${text}`);
+      }
+      assert.equal(await notice(page), '');
+      return context;
+    },
+    '첫 배포 때의 형식': async () => {
+      const { context, page } = await open(size);
+      await seed(page, JSON.stringify({ version: 1, levels: old.levels, daily: {}, endless: { seed: 'x', number: 2, top: 1 }, settings: { lang: 'ko', sound: false } }));
+      await reopen(page);
+      assert.equal(await done(page), 1);
+      assert.equal(await sound(page), 'false');
+      await solveLevel(page, LEVELS[1]);
+      const now = await stored(page);
+      assert.deepEqual([Object.keys(now.levels).length, now.endless.number, now.settings.sound], [2, 2, false]);
+      return context;
+    },
+    '탭 두 개, 한쪽만 꽉 참': async () => {
+      const { context, page } = await open(size, '', full);
+      const other = await context.newPage();
+      await other.goto(url);
+      await solveLevel(page, LEVELS[0]);
+      await other.locator('.settings button').nth(0).click();
+      await page.locator('.settings button[aria-pressed="false"]').waitFor({ timeout: 3000 });
+      await solveLevel(other, LEVELS[1]);
+      await home(page);
+      await page.waitForFunction(() => document.querySelectorAll('.stamp.done').length === 2, null, { timeout: 3000 });
+      await page.evaluate(() => { window.full = false; });
+      await solveLevel(page, LEVELS[2]);
+      const now = await stored(page);
+      assert.deepEqual([Object.keys(now.levels).length, now.settings.sound], [3, false]);
+      return context;
+    },
+  };
+  for (const [name, run] of Object.entries(rows)) {
+    const context = await run();
+    step(`저장: ${name}`);
+    await context.close();
+  }
 }
 
 if (shots) {

@@ -16,16 +16,15 @@ export const emptyProgress = () => ({
   settings: { lang: 'ko', sound: true },
 });
 
-/** 저장된 글자를 읽는다. 깨졌거나 모르는 형식이면 새로 시작한다. */
+/** 저장된 글자를 읽는다. 깨졌거나 모르는 형식이면 null. */
 export function readProgress(text) {
-  const fresh = emptyProgress();
   let saved;
   try {
     saved = JSON.parse(text);
   } catch {
-    return fresh;
+    return null;
   }
-  if (!saved || saved.version !== 1) return fresh;
+  if (!saved || saved.version !== 1) return null;
   return {
     version: 1,
     levels: cleanRecords(saved.levels),
@@ -73,23 +72,6 @@ export function record(records, id, used, earned) {
   const old = records[id];
   if (!old) return { ...records, [id]: { used, seals: earned } };
   return { ...records, [id]: { used: Math.min(old.used, used), seals: Math.max(old.seals, earned) } };
-}
-
-/** 탭을 여러 개 열어 두면 저장된 진행이 더 새로울 수 있다. 푼 기록은 양쪽을 합치고, 설정과 풀다 만 판은 저장된 쪽을 따른다. */
-export function mergeProgress(mine, text) {
-  if (text === null) return mine;
-  const saved = readProgress(text);
-  const join = (a, b) => Object.entries(b).reduce((all, [id, r]) => record(all, id, r.used, r.seals), a);
-  return {
-    ...saved,
-    levels: join(mine.levels, saved.levels),
-    daily: join(mine.daily, saved.daily),
-    endless: {
-      seed: saved.endless.seed ?? mine.endless.seed,
-      number: Math.max(mine.endless.number, saved.endless.number),
-      top: Math.max(mine.endless.top, saved.endless.top),
-    },
-  };
 }
 
 /** 주소의 # 뒤를 읽는다. 잘리거나 깨진 주소면 빈 글을 줘서 첫 화면으로 가게 한다. */

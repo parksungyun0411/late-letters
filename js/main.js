@@ -2,31 +2,37 @@
 import { start, deliver, status, bridgeOpen, isBridge, TURN_OVER } from './engine.js';
 import { CHAPTERS, LEVELS } from './levels.js';
 import {
-  seals, readProgress, mergeProgress, record, replay, openChapters, dateText, streak, trail, shareText, hashText,
+  seals, emptyProgress, readProgress, record, replay, openChapters, dateText, streak, trail, shareText, hashText,
 } from './score.js';
 import { TEXT, houseName, shapeName, shapeMark, tell } from './text.js';
 import { Board, badgeArt, envelopeArt, letterText, still } from './board.js';
 import { playEvents, playSettled, playStuck, setSound } from './sound.js';
 import { ask } from './jobs.js';
+import { openStore } from './store.js';
 
 const KEY = 'late-letters';
 const app = document.getElementById('app');
 const live = document.getElementById('live');
 
-let progress = readProgress(readStore());
+let storage = null;
+try { storage = window.localStorage; } catch { /* 저장소가 막힌 브라우저에서는 이번 방문 동안만 기억한다 */ }
+const store = openStore(storage, KEY, readProgress, emptyProgress());
+let progress = store.value;
 let game = null; // 지금 풀고 있는 판
 let t = TEXT[progress.settings.lang];
 const lang = () => progress.settings.lang;
 
-function readStore() {
-  try { return localStorage.getItem(KEY); } catch { return null; }
+function save(change) {
+  store.save(change);
+  progress = store.value;
+  showUnsaved();
 }
 
-/** 다른 탭이 그사이 저장한 진행을 먼저 합친 뒤에 바꾸고 저장한다. */
-function save(change) {
-  progress = mergeProgress(progress, readStore());
-  change();
-  try { localStorage.setItem(KEY, JSON.stringify(progress)); } catch { /* 저장이 막힌 브라우저에서는 이번 판만 즐긴다 */ }
+/** 저장하지 못한 것이 있는 동안 화면 맨 위에 알린다. */
+function showUnsaved() {
+  const text = store.failed ? t.unsaved : '';
+  const note = document.getElementById('unsaved');
+  if (note.textContent !== text) note.textContent = text;
 }
 
 /** 요소를 만든다. on 으로 시작하면 이벤트, 나머지는 속성. */
@@ -58,25 +64,41 @@ function settingButtons() {
 /** 단추를 새로 만들어도 보던 자리와 자판 초점은 그대로 둔다. */
 function inPlace(redraw) {
   const name = (node) => ['href', 'data-setting', 'data-action', 'data-ids'].map((a) => node.getAttribute(a)).find(Boolean);
-  const held = name(document.activeElement);
+  const held = document.activeElement;
   const top = window.scrollY;
   redraw();
   window.scrollTo(0, top);
-  if (held) [...app.querySelectorAll('a, button')].find((node) => name(node) === held)?.focus({ preventScroll: true });
+  if (held.isConnected) return;
+  const same = name(held) && [...app.querySelectorAll('a, button:not(:disabled)')].find((node) => name(node) === name(held));
+  if (same) same.focus({ preventScroll: true });
+  else focusTitle();
+}
+
+function focusTitle() {
+  const title = app.querySelector('h1, .button');
+  if (title.matches('h1')) title.tabIndex = -1;
+  title.focus({ preventScroll: true });
+}
+
+/** 다른 화면으로 옮기면 누른 것이 사라지므로 제목부터 이어 간다. 주소를 열어 처음 들어왔을 때는 그대로 둔다. */
+let arrived = false;
+function arrive() {
+  if (arrived) focusTitle();
+  arrived = true;
 }
 
 const showSettings = () => inPlace(() => document.querySelector('.settings')?.replaceWith(settingButtons()));
 
 function toggleSound() {
   const sound = !progress.settings.sound;
-  save(() => { progress.settings.sound = sound; });
+  save((p) => ({ ...p, settings: { ...p.settings, sound } }));
   setSound(sound);
   showSettings();
 }
 
 function toggleLang() {
   const other = lang() === 'ko' ? 'en' : 'ko';
-  save(() => { progress.settings.lang = other; });
+  save((p) => ({ ...p, settings: { ...p.settings, lang: other } }));
   changeLang();
 }
 
@@ -89,9 +111,10 @@ function changeLang() {
 }
 
 /** 다른 탭에서 푼 기록과 바꾼 설정을 이 탭에도 들인다. */
-function takeIn(text) {
+function takeIn() {
   const was = lang();
-  progress = mergeProgress(progress, text);
+  store.refresh();
+  progress = store.value;
   setSound(progress.settings.sound);
   if (lang() !== was) changeLang();
   else if (app.className === 'home') inPlace(showHome);
@@ -102,6 +125,7 @@ function applyLang() {
   t = TEXT[lang()];
   document.documentElement.lang = lang();
   document.title = t.title;
+  showUnsaved();
 }
 
 /* 첫 화면 */
@@ -163,11 +187,14 @@ function openGame(level, mode, more = {}) {
   if (history) Object.assign(game, { history, moves: left.moves.slice(), hinted: left.hinted, message: () => (left.moves.length > 0 ? t.resumed : '') });
   showGame();
   keep();
+  arrive();
 }
 
 async function prepare(name, input, then) {
   app.className = 'wait';
-  app.replaceChildren(h('p', {}, t.making));
+  const waiting = h('p', { tabindex: '-1' }, t.making);
+  app.replaceChildren(waiting);
+  if (arrived) waiting.focus({ preventScroll: true });
   const asked = location.hash;
   game = null;
   try {
@@ -176,6 +203,7 @@ async function prepare(name, input, then) {
   } catch {
     if (location.hash !== asked) return;
     app.replaceChildren(h('p', {}, t.makeFailed), h('a', { class: 'button', href: '#' }, t.home));
+    arrive();
   }
 }
 
@@ -191,13 +219,14 @@ function route() {
     openEndless();
   } else {
     showHome();
+    arrive();
   }
 }
 
 function openEndless(fresh = false) {
   if (fresh || !progress.endless.seed) {
     const seed = Math.random().toString(36).slice(2, 8);
-    save(() => { progress.endless.seed = seed; });
+    save((p) => ({ ...p, endless: { ...p.endless, seed } }));
   }
   const { seed, number } = progress.endless;
   prepare('endless', { seed, number }, (made) => openGame(made, 'endless', { number }));
@@ -205,10 +234,12 @@ function openEndless(fresh = false) {
 
 /** 새로 고치거나 나갔다 와도 이어서 하도록 풀던 판 하나를 남긴다. 배달 전이라도 도움말을 봤으면 그 표시를 남긴다. */
 function keep() {
-  const { id } = game.level;
-  save(() => {
-    if ((game.moves.length > 0 || game.hinted) && status(now()) !== 'settled') progress.playing = { id, moves: game.moves.slice(), hinted: game.hinted };
-    else if (progress.playing?.id === id) progress.playing = null;
+  const { level: { id }, hinted } = game;
+  const moves = game.moves.slice();
+  const going = (moves.length > 0 || hinted) && status(now()) !== 'settled';
+  save((p) => {
+    if (going) return { ...p, playing: { id, moves, hinted } };
+    return p.playing?.id === id ? { ...p, playing: null } : p;
   });
 }
 
@@ -299,13 +330,11 @@ function finish() {
   const used = game.moves.length;
   const earned = seals(game.level.best, used, game.hinted);
   game.earned = earned;
-  save(() => {
-    if (game.mode === 'story') progress.levels = record(progress.levels, game.level.id, used, earned);
-    if (game.mode === 'daily') progress.daily = record(progress.daily, game.date, used, earned);
-    if (game.mode === 'endless' && game.number === progress.endless.number) {
-      progress.endless.number += 1;
-      progress.endless.top += 1;
-    }
+  const { level, mode, date, number } = game;
+  save((p) => {
+    if (mode === 'story') return { ...p, levels: record(p.levels, level.id, used, earned) };
+    if (mode === 'daily') return { ...p, daily: record(p.daily, date, used, earned) };
+    return number === p.endless.number ? { ...p, endless: { ...p.endless, number: number + 1, top: p.endless.top + 1 } } : p;
   });
   playSettled(now().flags[0]);
   board.cheer();
@@ -338,8 +367,7 @@ function toggleCarbon() {
 
 async function hint() {
   if (!game || status(now()) === 'settled') return;
-  const asked = game;
-  const at = game.moves.length;
+  const asked = now();
   game.message = () => t.thinking;
   showMessage();
   let tip;
@@ -348,7 +376,7 @@ async function hint() {
   } catch {
     tip = { type: 'unknown' };
   }
-  if (game !== asked || game.moves.length !== at) return;
+  if (!game || now() !== asked) return; // 기다리는 사이 판이 달라졌으면 그 도움말은 맞지 않는다
   game.hinted = true;
   game.tip = tip;
   if (tip.type === 'move') {
@@ -371,18 +399,16 @@ function next() {
 }
 
 async function share() {
+  const shown = now();
   const url = `${location.origin}${location.pathname}${game.mode === 'daily' ? '#daily' : ''}`;
   const name = game.mode === 'story' ? levelName(game.level) : gameTitle();
   const text = shareText({
     title: `${t.title}, ${name}`, used: game.moves.length, best: game.level.best, marks: trail(game.level, game.moves), lang: lang(), url,
   });
-  try {
-    await navigator.clipboard.writeText(text);
-    game.shared = { ok: true };
-  } catch {
-    game.shared = { ok: false, text };
-  }
-  showDesk(false);
+  const ok = await navigator.clipboard.writeText(text).then(() => true, () => false);
+  if (!game || now() !== shown) return;
+  game.shared = { ok, text };
+  inPlace(() => showDesk(false));
 }
 
 /* 다시 그리기 */
@@ -403,11 +429,15 @@ function draw(events) {
   showActions();
   placeHelp();
   showMessage();
-  const cards = parts.desk.querySelectorAll('.card');
+  const cards = [...parts.desk.querySelectorAll('.card')];
   quiet = true;
-  if (status(state) === 'settled' && events.length > 0) parts.desk.querySelector('.button')?.focus({ preventScroll: true });
-  else if (cardIndex >= 0) (cards[Math.min(cardIndex, cards.length - 1)] ?? parts.actions.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
-  else if (action) document.querySelector(`[data-action="${action}"]:not(:disabled)`)?.focus({ preventScroll: true });
+  if (status(state) === 'settled' && events.length > 0) parts.desk.querySelector('.button').focus({ preventScroll: true });
+  else if (cardIndex >= 0 || action) {
+    // 누른 단추가 그대로 있으면 거기, 사라졌거나 꺼졌으면 편지, 편지도 없으면 남은 단추
+    const same = action && app.querySelector(`[data-action="${action}"]:not(:disabled)`);
+    const card = cards[Math.min(Math.max(cardIndex, 0), cards.length - 1)];
+    (same ?? card ?? parts.actions.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true });
+  }
   quiet = false;
   mark();
 }
@@ -481,6 +511,7 @@ function card(pile, index) {
     parts.message.textContent = tell(lang(), game.level, deliver(game.level, now(), letter.id).events, 'will');
   };
   const leave = () => {
+    if (!game) return; // 화면을 떠나며 카드가 사라질 때도 불린다
     board.point([], 'picked');
     parts.message.textContent = game.message();
   };
@@ -521,9 +552,9 @@ function resultPanel(state, entering) {
     h('p', { class: 'count' }, h('span', {}, t.used(used)), h('span', { class: 'best' }, t.best(best))),
     h('p', {}, used <= best ? t.perfect : t.couldBe(best)),
     h('div', { class: 'row' },
-      h('button', { type: 'button', class: 'button main', onclick: next }, game.mode === 'daily' ? t.toHome : t.next),
-      h('button', { type: 'button', class: 'button', onclick: restart }, t.again),
-      h('button', { type: 'button', class: 'button', onclick: share }, t.share)),
+      h('button', { type: 'button', class: 'button main', 'data-action': 'next', onclick: next }, game.mode === 'daily' ? t.toHome : t.next),
+      h('button', { type: 'button', class: 'button', 'data-action': 'again', onclick: restart }, t.again),
+      h('button', { type: 'button', class: 'button', 'data-action': 'share', onclick: share }, t.share)),
     game.shared ? h('p', { class: 'shared', role: 'status' }, game.shared.ok ? t.shared : t.shareFailed) : null,
     game.shared && !game.shared.ok ? h('textarea', { readonly: true, rows: '4', onfocus: (e) => e.target.select() }, game.shared.text) : null);
 }
@@ -569,7 +600,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('hashchange', route);
-window.addEventListener('storage', (e) => { if (e.key === KEY && e.newValue !== null) takeIn(e.newValue); });
+window.addEventListener('storage', (e) => { if (e.key === KEY) takeIn(); });
 setSound(progress.settings.sound);
 applyLang();
 route();
