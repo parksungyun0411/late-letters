@@ -27,6 +27,15 @@ test('보이는 글에 줄표를 쓰지 않는다', () => {
   assert.doesNotMatch(all, /[–—]/);
 });
 
+test('도움말은 지금 먹지가 켜져 있는지에 맞춰 권한다', () => {
+  const start = (lang, copy, on) => TEXT[lang].hintMove('편지', 3, copy, on).split(/[.。]/)[0];
+  assert.equal(start('ko', false, false), '표시한 편지를 배달하세요');
+  assert.equal(start('ko', true, false), '먹지를 켜고 표시한 편지를 배달하세요');
+  assert.equal(start('ko', false, true), '먹지를 끄고 표시한 편지를 배달하세요');
+  assert.equal(start('ko', true, true), '먹지를 켠 채로 표시한 편지를 배달하세요');
+  assert.equal(new Set([[0, 0], [0, 1], [1, 0], [1, 1]].map(([copy, on]) => start('en', copy === 1, on === 1))).size, 4);
+});
+
 test('배달 결과마다 알맞은 문장을 고른다', () => {
   const say = (b, script, when = 'did') => tell('ko', b, run(b, script).events, when);
   assert.equal(say(board('tri', 'p0 p1 p1', '01 12 10', '01:0'), '01:0'), `우물: 깃발을 ${shapeMark('ko', 0)}로 바꾸고 편지 2통을 썼습니다.`);

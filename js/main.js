@@ -381,7 +381,7 @@ async function hint() {
   game.tip = tip;
   if (tip.type === 'move') {
     const letter = now().bag.find((l) => l.id === tip.move.letterId);
-    game.message = () => t.hintMove(letterText(lang(), letter), tip.left, tip.move.copy);
+    game.message = () => t.hintMove(letterText(lang(), letter), tip.left, tip.move.copy, game.carbon);
   } else {
     game.message = () => (tip.type === 'undo' ? t.hintUndo(tip.steps, tip.certain) : t.hintUnknown);
   }
@@ -543,7 +543,7 @@ function mark() {
   const id = tip?.type === 'move' ? tip.move.letterId : null;
   board.point(id === null ? [] : [id], 'hinted');
   for (const c of parts.desk.querySelectorAll('.card')) c.classList.toggle('hinted', id !== null && c.dataset.ids.split(',').includes(String(id)));
-  parts.desk.querySelector('.carbon')?.classList.toggle('hinted', Boolean(tip?.move?.copy) && !game.carbon);
+  parts.desk.querySelector('.carbon')?.classList.toggle('hinted', tip?.type === 'move' && tip.move.copy !== game.carbon);
   parts.actions.querySelector('[data-action="undo"]')?.classList.toggle('hinted', tip?.type === 'undo');
 }
 

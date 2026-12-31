@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { serve } from './serve.mjs';
-import { pressEach, blocked, full } from './checks.mjs';
+import { pressEach, tabDuring, blocked, full } from './checks.mjs';
 import { CHAPTERS, LEVELS } from '../js/levels.js';
 import { start, deliver, status, choices } from '../js/engine.js';
 import { solve } from '../js/solver.js';
@@ -724,6 +724,58 @@ async function solved(page, name) {
   await hold('n');
   assert.equal(await page.evaluate(() => window.rolls), 1, 'N 을 누르고 있으면 판을 거듭 바꿈');
   step('글쇠를 누르고 있어도 한 번만 듣고, 되돌리기만 이어짐');
+
+  const carbon = page.locator('.carbon');
+  for (const l of LEVELS.filter((x) => x.copies > 0)) {
+    await seed(`#${l.id}`);
+    await page.locator('.card').first().waitFor();
+    for (let left = l.best; left > 0; left -= 1) {
+      if (await carbon.isEnabled()) await carbon.click(); // 일부러 켜 두고 묻는다
+      await page.locator('[data-action="hint"]').click();
+      await page.locator('.message', { hasText: `앞으로 ${left}번이면` }).waitFor({ timeout: 10000 }).catch(() => assert.fail(`${l.id}: 도움말대로 했는데 ${left}번이 남지 않음`));
+      const turn = /먹지를 (켜고|끄고)/.test(await page.locator('.message').textContent());
+      assert.equal(await page.locator('.carbon.hinted').count(), turn ? 1 : 0, `${l.id}: 먹지 단추의 표시`);
+      if (turn) await carbon.click();
+      await page.locator('.card.hinted').click();
+    }
+    await result();
+  }
+  step('먹지를 켠 채로 물어도 도움말대로 하면 가장 적은 배달로 끝남');
+  await context.close();
+}
+
+// 13. 편지가 날아가거나 도움말을 기다리는 동안 Tab 으로 옮겨 간 초점이 남는지.
+{
+  const { context, page } = await open({ viewport: { width: 1280, height: 800 }, reducedMotion: 'no-preference' }, '', () => {
+    window.Worker = class extends Worker { postMessage(m) { setTimeout(() => super.postMessage(m), 600); } };
+  });
+  const all = Object.fromEntries(LEVELS.map((l) => [l.id, { used: 99, seals: 1 }]));
+  const at = (id, moves = 0) => async () => {
+    const level = LEVELS.find((l) => l.id === id);
+    await page.evaluate((text) => localStorage.setItem('late-letters', text), JSON.stringify({ version: 1, levels: all, settings: { sound: false }, playing: { id, moves: solve(level).moves.slice(0, moves) } }));
+    await page.goto('about:blank');
+    await page.goto(`${url}#${id}`);
+    await page.locator('.card').first().focus();
+  };
+  const waiting = () => page.evaluate(() => document.querySelector('.message').textContent.startsWith('길을 찾는'));
+  const flown = () => page.waitForTimeout(800);
+  const told = async () => {
+    assert.ok(await waiting(), '아직 도움말을 기다리는 중이어야 함');
+    await page.locator('.card.hinted').waitFor();
+  };
+  let tried = 0;
+  for (const [name, ready, key, settle] of [
+    ['배달', at('rumor-1'), 'Enter', flown],
+    ['마지막 배달', at('order-1', solve(LEVELS[0]).moves.length - 1), 'Enter', flown],
+    ['되돌리기', at('copy-1', 1), 'z', flown],
+    ['도움말', at('copy-1'), 'h', told],
+  ]) {
+    const { tried: n, lost } = await tabDuring(page, ready, () => page.keyboard.press(key), settle);
+    assert.ok(n > 0, `${name}: 옮겨 갈 곳이 없음`);
+    assert.deepEqual(lost, [], `${name}: 움직이는 동안 옮긴 초점을 잃음`);
+    tried += n;
+  }
+  step(`움직이는 동안 Tab 으로 ${tried}번 옮겨 봄`);
   await context.close();
 }
 
