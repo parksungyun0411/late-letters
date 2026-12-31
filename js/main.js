@@ -149,7 +149,7 @@ function showHome() {
         postmark(3)),
       todo
         ? h('a', { class: 'button main', href: `#${todo.id}` }, isNew ? t.begin : t.resume(levelName(todo)))
-        : h('p', { class: 'all-done' }, t.allDone)));
+        : h('p', { class: 'all-done' }, t.allDone(LEVELS.every((l) => progress.levels[l.id].seals === 3)))));
 
   const extra = h('nav', { class: 'extra' },
     h('a', { class: 'extra-link', href: '#daily' }, h('strong', {}, t.daily),
@@ -388,14 +388,18 @@ async function hint() {
   update([]);
 }
 
+/** 이야기에서 이어 풀 판. 마지막 판이거나 다음 장이 아직 닫혀 있으면 없다. */
+function following() {
+  const after = game.mode === 'story' ? LEVELS[LEVELS.indexOf(game.level) + 1] : null;
+  return after && openChapters(CHAPTERS, progress.levels)[CHAPTERS.indexOf(chapterOf(after))] ? after : null;
+}
+
 function next() {
   if (game.mode === 'endless') {
     openEndless();
     return;
   }
-  const after = game.mode === 'story' ? LEVELS[LEVELS.indexOf(game.level) + 1] : null;
-  const canOpen = after && openChapters(CHAPTERS, progress.levels)[CHAPTERS.indexOf(chapterOf(after))];
-  location.hash = canOpen ? after.id : '';
+  location.hash = following()?.id ?? '';
 }
 
 async function share() {
@@ -552,7 +556,7 @@ function resultPanel(state, entering) {
     h('p', { class: 'count' }, h('span', {}, t.used(used)), h('span', { class: 'best' }, t.best(best))),
     h('p', {}, used <= best ? t.perfect : t.couldBe(best)),
     h('div', { class: 'row' },
-      h('button', { type: 'button', class: 'button main', 'data-action': 'next', onclick: next }, game.mode === 'daily' ? t.toHome : t.next),
+      h('button', { type: 'button', class: 'button main', 'data-action': 'next', onclick: next }, game.mode === 'endless' || following() ? t.next : t.toHome),
       h('button', { type: 'button', class: 'button', 'data-action': 'again', onclick: restart }, t.again),
       h('button', { type: 'button', class: 'button', 'data-action': 'share', onclick: share }, t.share)),
     game.shared ? h('p', { class: 'shared', role: 'status' }, game.shared.ok ? t.shared : t.shareFailed) : null,
@@ -577,6 +581,11 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey || !game || e.target.matches?.('textarea')) return;
   // 한글 입력 상태에서는 Z 자리의 글자가 'ㅋ' 으로 들어온다. 로마자가 아니면 자판의 자리로 읽는다.
   const key = (/^Key[A-Z]$/.test(e.code) && !/^[a-z]$/i.test(e.key) ? e.code.slice(3) : e.key).toLowerCase();
+  // 누르고 있는 동안 이어서 듣는 것은 되돌리기와 편지 고르기뿐이다. 편지를 잇달아 배달하거나 결과를 지나치지 않게 한다.
+  if (e.repeat && !/^(z|backspace|arrow.*)$/.test(key)) {
+    if (key === 'enter') e.preventDefault();
+    return;
+  }
   if (/^[1-9]$/.test(key)) {
     const pile = piles(now())[Number(key) - 1];
     if (pile && status(now()) === 'playing') pick(pile[0].id);

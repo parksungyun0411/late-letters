@@ -100,7 +100,7 @@ export function dateText(date) {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
-/** 오늘의 판은 월요일에 가장 쉽고 일요일에 가장 어렵다. */
+/** 오늘의 판은 월요일에서 일요일로 갈수록 끝없는 우체국의 더 뒤쪽 단계로 만든다. 사람에게 더 어려운지는 재지 않았다. */
 export function dailyNumber(date) {
   return [21, 2, 5, 8, 11, 14, 17][date.getDay()];
 }

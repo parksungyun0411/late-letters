@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { serve } from './serve.mjs';
 import { pressEach, blocked, full } from './checks.mjs';
 import { CHAPTERS, LEVELS } from '../js/levels.js';
-import { start, deliver } from '../js/engine.js';
+import { start, deliver, status, choices } from '../js/engine.js';
 import { solve } from '../js/solver.js';
 import { generate, dailyLevel } from '../js/generator.js';
 
@@ -612,6 +612,119 @@ async function solved(page, name) {
     step(`저장: ${name}`);
     await context.close();
   }
+}
+
+// 12. 결과와 첫 화면에 적는 말, 글쇠를 누르고 있을 때.
+{
+  const { context, page } = await open({ viewport: { width: 1280, height: 800 } });
+  const all = Object.fromEntries(LEVELS.map((l) => [l.id, { used: l.best, seals: 3 }]));
+  const seed = async (hash, more = {}) => {
+    await page.evaluate((text) => localStorage.setItem('late-letters', text), JSON.stringify({ version: 1, levels: all, settings: { sound: false }, ...more }));
+    await page.goto('about:blank');
+    await page.goto(url + hash);
+  };
+  const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('late-letters')));
+  /** 꼭 n 번 만에 끝나는 배달 순서. */
+  const inExactly = (level, n) => {
+    const walk = (state, left) => {
+      if (status(state) === 'settled') return left === 0 ? [] : null;
+      if (left === 0) return null;
+      for (const m of choices(state)) {
+        const rest = walk(deliver(level, state, m.letterId, m).state, left - 1);
+        if (rest) return [m, ...rest];
+      }
+      return null;
+    };
+    return walk(start(level), n);
+  };
+  const result = async () => {
+    await page.locator('.result').waitFor({ timeout: 5000 });
+    return [await page.locator('.result .result-marks').getAttribute('aria-label'), await page.locator('.result > p:not(.count)').first().textContent()];
+  };
+
+  const level = LEVELS.find((l) => l.id === 'rumor-1'); // 최소 3번. 5번, 7번에도 끝낼 수 있다
+  await seed('', { levels: { ...all, [level.id]: undefined } });
+  for (const [what, used, hinted, marks, text, best] of [
+    ['처음', 7, false, 1, '3번 만에도 풀 수 있습니다.', { used: 7, seals: 1 }],
+    ['같음', 7, false, 1, '3번 만에도 풀 수 있습니다.', { used: 7, seals: 1 }],
+    ['더 나음', 5, false, 2, '3번 만에도 풀 수 있습니다.', { used: 5, seals: 2 }],
+    ['최소', 3, false, 3, '가장 적은 배달로 풀었습니다.', { used: 3, seals: 3 }],
+    ['더 못함', 5, false, 2, '3번 만에도 풀 수 있습니다.', { used: 3, seals: 3 }],
+    ['도움말을 봄', 3, true, 2, '가장 적은 배달로 풀었습니다.', { used: 3, seals: 3 }],
+  ]) {
+    await page.goto('about:blank');
+    await page.goto(`${url}#${level.id}`);
+    await page.locator('.card').first().waitFor();
+    if (hinted) { await page.keyboard.press('h'); await page.locator('.hinted').first().waitFor(); }
+    await play(page, level, inExactly(level, used), 'click');
+    assert.deepEqual(await result(), [`도장 ${marks}개`, text], `결과 ${what}`);
+    assert.deepEqual((await stored()).levels[level.id], best, `남는 기록 ${what}`);
+    await page.goto('about:blank');
+    await page.goto(url);
+    await page.locator(`.stamp[href="#${level.id}"][aria-label$="도장 ${best.seals}개"]`).waitFor({ timeout: 3000 });
+  }
+  // 이어 풀 판이 없으면 '다음 판'이라고 적지 않는다.
+  const main = async () => { await result(); return page.locator('.result .button.main').textContent(); };
+  const last = (l) => ({ playing: { id: l.id, moves: solve(l).moves.slice(0, -1) } });
+  for (const [what, id, levels, label] of [
+    ['다음 판이 열려 있음', 'order-5', all, '다음 판'],
+    ['다음 장이 닫혀 있음', 'order-5', {}, '지도로'],
+    ['마지막 판', LEVELS.at(-1).id, all, '지도로'],
+  ]) {
+    const l = LEVELS.find((x) => x.id === id);
+    await seed(`#${id}`, { levels, ...last(l) });
+    await play(page, l, solve(l).moves.slice(-1), 'click', solve(l).moves.slice(0, -1));
+    assert.equal(await main(), label, what);
+    await page.locator('.result .button.main').click();
+    await (label === '지도로' ? page.locator('.cover') : page.locator('h1', { hasText: LEVELS[LEVELS.indexOf(l) + 1].title.ko })).waitFor({ timeout: 3000 });
+  }
+  for (const [levels, text] of [[all, '모든 판에서 도장 세 개를 받았습니다.'], [{ ...all, [level.id]: { used: 5, seals: 2 } }, '모든 마을을 하나로 모았습니다. 도장을 다 채워 보세요.']]) {
+    await seed('', { levels });
+    assert.equal(await page.locator('.all-done').textContent(), text);
+  }
+  // 오늘의 판은 가장 적게 배달한 기록이 첫 화면에 남는다.
+  const today = dailyLevel(new Date());
+  const { moves } = solve(today);
+  const key = today.id.split('/')[0].replace('day-', '');
+  for (const [what, before, after] of [['처음', null, today.best], ['더 나음', today.best + 3, today.best], ['같음', today.best, today.best], ['더 못함', today.best - 1, today.best - 1]]) {
+    await seed('#daily', { daily: before === null ? {} : { [key]: { used: before, seals: 1 } } });
+    await page.locator('.board svg').waitFor({ timeout: 20000 });
+    await play(page, today, moves, 'click');
+    await result();
+    await page.locator('.result .button.main').click();
+    await page.locator('.extra-link', { hasText: `오늘은 ${after}번 만에 풀었습니다` }).waitFor({ timeout: 3000 }).catch(() => assert.fail(`오늘의 판 ${what}`));
+  }
+  step('결과와 첫 화면에 적는 말이 처음, 같음, 더 나음, 더 못함에 모두 맞음');
+
+  const hold = async (name) => {
+    for (let k = 0; k < 6; k += 1) { await page.keyboard.down(name); await page.waitForTimeout(40); }
+    await page.keyboard.up(name);
+  };
+  const count = async () => Number((await page.locator('.count').textContent()).match(/배달 (\d+)번/)[1]);
+  for (const name of ['1', 'Enter']) {
+    await seed('#rumor-1');
+    await page.locator('.card').first().focus();
+    await hold(name);
+    assert.equal(await count(), 1, `${name}: 누르고 있으면 편지를 잇달아 배달함`);
+  }
+  await page.locator('.card').first().click();
+  await hold('z');
+  assert.equal(await count(), 0, '되돌리기는 누르고 있는 동안 이어진다');
+  await seed('#order-1', last(LEVELS[0]));
+  await page.locator('.card').first().focus();
+  await hold('Enter');
+  assert.equal(await page.locator('.result').count(), 1, 'Enter 를 누르고 있으면 결과를 지나쳐 다음 판으로 감');
+  await seed('#copy-1');
+  await page.locator('.card').first().waitFor();
+  await hold('c');
+  assert.equal(await page.locator('.carbon').getAttribute('aria-pressed'), 'true', '먹지가 켜졌다 꺼졌다 함');
+  await seed('#endless', { endless: { seed: 'hold', number: 1, top: 0 } });
+  await page.locator('.card').first().waitFor({ timeout: 20000 });
+  await page.evaluate(() => { const { random } = Math; window.rolls = 0; Math.random = () => { window.rolls += 1; return random(); }; });
+  await hold('n');
+  assert.equal(await page.evaluate(() => window.rolls), 1, 'N 을 누르고 있으면 판을 거듭 바꿈');
+  step('글쇠를 누르고 있어도 한 번만 듣고, 되돌리기만 이어짐');
+  await context.close();
 }
 
 if (shots) {
